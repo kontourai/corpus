@@ -47,3 +47,25 @@ jobs:
 
       - name: Packed JS and TS consumers, full conformance, build-free docs CLI
         run: npm run verify:pack --workspace=@kontourai/corpus-store
+
+  windows-store:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-fund --no-audit
+      - run: npm run build --workspace=@kontourai/corpus-store
+      - name: Packed Windows store publication and restart
+        shell: pwsh
+        run: |
+          $consumer = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'store-consumer')
+          npm pack --workspace=@kontourai/corpus-store --ignore-scripts --pack-destination $consumer.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item packages/store/test/publication.mjs $consumer.FullName
+          Set-Location $consumer.FullName
+          npm install --ignore-scripts --no-fund --no-audit (Get-Item *.tgz).FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node publication.mjs

@@ -236,9 +236,9 @@ function isCanonicalBase64(value: string): boolean {
 }
 
 /**
- * One crash-safe publication boundary for a file-backed knowledge root.
+ * One process-crash-safe publication boundary for a file-backed knowledge root.
  *
- * The journal is durable before every target replacement. A prepared journal
+ * The journal is published before every target replacement. A prepared journal
  * is rolled back on the next locked read or mutation; a committed journal is
  * only cleanup debris. This deliberately provides atomic visibility to Station
  * callers without pretending several filesystem renames form one OS transaction.
@@ -251,8 +251,8 @@ export class KnowledgeFileTransactions {
   private readonly lockPath: string;
   private readonly storage = new AsyncLocalStorage<TransactionContext>();
   private readonly hooks: KnowledgeFileTransactionHooks;
-  private readonly rootDevice!: number;
-  private readonly rootInode!: number;
+  private readonly rootDevice!: bigint;
+  private readonly rootInode!: bigint;
   private readonly rootRealpath!: string;
 
   constructor(root: string, hooks: KnowledgeFileTransactionHooks = {}, options: Omit<StoreOptions, "storeRoot">) {
@@ -263,7 +263,7 @@ export class KnowledgeFileTransactions {
     this.hooks = hooks;
     try {
       mkdirSync(this.root, { recursive: true, mode: 0o700 });
-      const rootInfo = lstatSync(this.root);
+      const rootInfo = lstatSync(this.root, { bigint: true });
       if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) {
         throw new KnowledgeStoreCorruptionError(
           'Knowledge store root must be a real directory, not a symlink',
@@ -290,8 +290,9 @@ export class KnowledgeFileTransactions {
       }
       const lockIdentity = knowledgeLockIdentity(
         this.rootRealpath,
-        this.rootDevice,
-        this.rootInode,
+        // Keep the existing numeric lock namespace shared with observers and older writers.
+        Number(this.rootDevice),
+        Number(this.rootInode),
       );
       this.lockPath = join(coordinationRoot, `${lockIdentity}.lock`);
     } catch (error) {
@@ -399,7 +400,7 @@ export class KnowledgeFileTransactions {
           this.observe(operation, 'unavailable');
           throw unavailable(error);
         } else if (this.allEntriesMatch(context.journal, 'after')) {
-          // Every authoritative/derived target is durably published. A lost
+          // Every authoritative/derived target is published. A lost
           // commit-marker response or cleanup error cannot turn that applied
           // fact into a caller-visible failure that invites a duplicate retry.
           // An erasure is the exception: until the journal is gone it may still
@@ -526,7 +527,7 @@ export class KnowledgeFileTransactions {
   move(source: string, target: string): void {
     const content = this.readBuffer(source);
     if (content === null) return;
-    // Publish the destination before removing the source. The durable journal
+    // Publish the destination before removing the source. The published journal
     // can restore either side if the process stops between these two steps.
     this.writeBuffer(target, content);
     this.writeBuffer(source, null);
@@ -944,7 +945,7 @@ export class KnowledgeFileTransactions {
       this.hooks.beforeFileReplace?.(path);
       this.validateRootIdentity();
       renameSync(temporary, path);
-      this.syncDirectory(directory);
+      syncDirectory(directory);
     } finally {
       if (descriptor !== undefined) closeSync(descriptor);
       try {
@@ -963,19 +964,11 @@ export class KnowledgeFileTransactions {
       this.hooks.beforeFileReplace?.(path);
       this.validateRootIdentity();
       unlinkSync(path);
-      this.syncDirectory(dirname(path));
     } catch (error) {
-      if (!isMissing(error)) throw error;
+      if (isMissing(error)) return;
+      throw error;
     }
-  }
-
-  private syncDirectory(directory: string): void {
-    const descriptor = openSync(directory, constants.O_RDONLY);
-    try {
-      fsyncSync(descriptor);
-    } finally {
-      closeSync(descriptor);
-    }
+    syncDirectory(dirname(path));
   }
 
   private assertNoSymlink(path: string): void {
@@ -1000,7 +993,7 @@ export class KnowledgeFileTransactions {
   private validateRootIdentity(): void {
     this.recheckCoordinationIdentity?.();
     try {
-      const current = lstatSync(this.root);
+      const current = lstatSync(this.root, { bigint: true });
       if (
         !current.isDirectory() ||
         current.isSymbolicLink() ||
@@ -1019,6 +1012,14 @@ export class KnowledgeFileTransactions {
   }
 }
 
+// Node cannot flush directory handles on Windows. Skip only this operation,
+// never a file flush or a failed POSIX directory open, sync or close.
+function syncDirectory(directory: string): void {
+  if (process.platform === 'win32') return;
+  const fd = openSync(directory, constants.O_RDONLY);
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
 /** Atomically create the identity marker when scaffolding a new root. */
 export function scaffoldNewRootIdentity(root: string): void {
   const temporary = join(root, `.corpus-root-id-${randomBytes(16).toString('hex')}.tmp`);
@@ -1030,8 +1031,7 @@ export function scaffoldNewRootIdentity(root: string): void {
     }
   } finally {
     try { unlinkSync(temporary); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-    const fd = openSync(root, constants.O_RDONLY);
-    try { fsyncSync(fd); } finally { closeSync(fd); }
+    syncDirectory(root);
   }
 }
 
@@ -1055,16 +1055,19 @@ export function settleScaffoldMarker(root: string): void {
       continue;
     }
     try {
-      const info = fstatSync(fd); const current = lstatSync(marker); const entry = lstatSync(temporary);
-      if (!info.isFile() || info.size !== 64 || (info.mode & 0o777) !== 0o600 ||
-          (process.getuid !== undefined && info.uid !== process.getuid()) ||
-          info.dev !== current.dev || info.ino !== current.ino || current.nlink !== 2 ||
+      const info = fstatSync(fd, { bigint: true });
+      const current = lstatSync(marker, { bigint: true });
+      const entry = lstatSync(temporary, { bigint: true });
+      if (!info.isFile() || info.size !== 64n || info.nlink !== 2n ||
+          (process.platform !== 'win32' && (info.mode & 0o777n) !== 0o600n) ||
+          (process.getuid !== undefined && info.uid !== BigInt(process.getuid())) ||
+          info.dev !== current.dev || info.ino !== current.ino || current.nlink !== 2n ||
           entry.dev !== info.dev || entry.ino !== info.ino ||
           !/^[a-f0-9]{64}$/.test(readFileSync(fd, 'utf8'))) continue;
       unlinkSync(temporary);
     } catch (error) { if (!isMissing(error)) throw error; else continue; }
     finally { closeSync(fd); }
-    const directory = openSync(root, constants.O_RDONLY); try { fsyncSync(directory); } finally { closeSync(directory); }
+    syncDirectory(root);
     return;
   }
 }

@@ -9,10 +9,15 @@ import { KnowledgeStoreCorruptionError, RootBindingMismatchError } from './error
 const MARKER = '.corpus-root-id';
 
 function marker(root: string): string {
-  const fd = openSync(join(root, MARKER), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  // O_NOFOLLOW is unavailable on Windows. Check the directory entry and opened file.
+  const path = join(root, MARKER);
+  const entry = lstatSync(path, { bigint: true });
+  if (!entry.isFile() || entry.isSymbolicLink()) throw new Error('invalid root identity marker');
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size !== 64) throw new Error('invalid root identity marker');
+    const stat = fstatSync(fd, { bigint: true });
+    if (entry.dev !== stat.dev || entry.ino !== stat.ino) throw new Error('root identity marker changed');
+    if (!stat.isFile() || stat.nlink !== 1n || stat.size !== 64n) throw new Error('invalid root identity marker');
     const value = readFileSync(fd, 'utf8');
     if (!/^[a-f0-9]{64}$/.test(value)) throw new Error('invalid root identity marker');
     return value;
