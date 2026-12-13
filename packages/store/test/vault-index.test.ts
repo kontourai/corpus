@@ -258,7 +258,7 @@ describe('vault index selection', () => {
     expect((await open(KitObsidianStoreAdapter, root).get(id))?.body).toBe('First');
   });
 
-  test.each(['\n', '\r\n'])('LF and CRLF pre-upgrade rename keeps annotations but drops generated labels on purge (%j)', async (eol) => {
+  test.each(['\n', '\r\n'])('LF and CRLF pre-upgrade rename requires resolving ambiguous labels before purge (%j)', async (eol) => {
     const base = mkdtempSync(join(tmpdir(), 'corpus-vault-upgrade-'));
     temporary.push(base);
     const root = join(base, 'vault');
@@ -280,11 +280,59 @@ describe('vault index selection', () => {
     // A pre-upgrade rename moved the target but left both referrers byte-identical.
     writeFileSync(file, old);
     writeFileSync(edited, annotation);
-    expect((await open(KitObsidianStoreAdapter, root).get(id))?.body).toBe('First');
+    const reopened = open(KitObsidianStoreAdapter, root);
+    expect((await reopened.get(id))?.body).toContain('[[old-title|private label]]');
+    const before = tree(root);
+    await expect(store.previewPurge([target])).rejects.toThrow(/ambiguous link row/);
+    await expect(store.purge([target], { agent: 'tester', rationale: 'test erasure' })).rejects.toThrow(/ambiguous link row/);
+    expect(tree(root)).toEqual(before);
     await store.update(id, { tags: ['again'] }, { agent: 'editor' });
+    await expect(store.previewPurge([target])).rejects.toThrow(/ambiguous link row/);
+    // The owner verifies the old reference and explicitly removes that line.
+    await store.update(id, { body: 'First' }, { agent: 'editor' });
     await store.purge([target], { agent: 'tester', rationale: 'test erasure' });
     expect(readFileSync(file, 'utf8')).not.toMatch(/old-title|private label/);
     expect((await open(KitObsidianStoreAdapter, root).get(other))?.body).toContain('[[old-title|my note]]');
+  });
+
+  test.each(['\n', '\r\n'])('LF and CRLF legacy forward IDs are recognizable before purge (%j)', async (eol) => {
+    const base = mkdtempSync(join(tmpdir(), 'corpus-vault-legacy-forward-'));
+    temporary.push(base);
+    const root = join(base, 'vault');
+    const store = new KitObsidianStoreAdapter({
+      storeRoot: root, coordinationDirectory: join(base, 'coordination'),
+      coordinationIdentity: () => () => {}, lock: standaloneFileMutationLock, allowPurge: true,
+    });
+    const input = { type: 'concept' as const, category: 'research', provenance: { agent: 'tester' } };
+    const links = [{ kind: 'related' as const, target_id: 'future', label: 'private label' }];
+    const id = await store.create({ ...input, title: 'Source', body: 'First', links });
+    const file = join(root, JSON.parse(readFileSync(join(root, 'path-index.json'), 'utf8')).by_id[id].path);
+    const old = readFileSync(file, 'utf8').replace(/\r?\n/g, eol);
+    await store.create({ ...input, id: 'future', title: 'New title', body: 'Target' });
+    writeFileSync(file, old);
+    await store.purge(['future'], { agent: 'tester', rationale: 'test erasure' });
+    expect(readFileSync(file, 'utf8')).not.toContain('private label');
+    expect((await open(KitObsidianStoreAdapter, root).get(id))?.body).toBe('First');
+  });
+
+  test.each(['\n', '\r\n'])('LF and CRLF target edits after a previous rename survive metadata updates (%j)', async (eol) => {
+    const base = mkdtempSync(join(tmpdir(), 'corpus-vault-user-target-'));
+    temporary.push(base);
+    const root = join(base, 'vault');
+    const store = open(KitObsidianStoreAdapter, root);
+    const input = { type: 'concept' as const, category: 'research', provenance: { agent: 'tester' } };
+    const target = await store.create({ ...input, title: 'Old title', body: 'Target' });
+    await store.update(target, { title: 'New title' }, { agent: 'editor' });
+    for (const label of ['private label', undefined]) {
+      const links = [{ kind: 'related' as const, target_id: target, label }];
+      const id = await store.create({ ...input, title: 'Source', body: 'First', links });
+      const file = join(root, JSON.parse(readFileSync(join(root, 'path-index.json'), 'utf8')).by_id[id].path);
+      const manual = readFileSync(file, 'utf8').replace('[[new-title', '[[my-own-link').replace(/\r?\n/g, eol);
+      expect(manual).toContain('[[my-own-link');
+      writeFileSync(file, manual);
+      await store.update(id, { tags: ['again'] }, { agent: 'editor' });
+      expect((await open(KitObsidianStoreAdapter, root).get(id))?.body).toContain('[[my-own-link');
+    }
   });
 
   test('CRLF user annotation survives an unrelated multiline frontmatter label', async () => {

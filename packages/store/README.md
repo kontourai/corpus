@@ -46,9 +46,13 @@ indexed notes for generated links to that target, including archived notes.
 Corpus updates matching rows in the same transaction as the move. Creating
 a target also refreshes forward references found during the physical
 identity scan, including archived records omitted by a reindex. Older
-vaults can have stale filenames after a rename. Corpus recognizes such
-a generated row only when the target has a recorded title or category
-update and the labels and row format still match.
+vaults can have unresolved links that still use an exact target ID.
+Corpus recognizes that rendering only if the source predates target creation.
+
+Older renames did not record previous filenames. If an unrecognized row
+under a generated heading still carries a label due for erasure, preview
+and purge both refuse before writing. Review the named note, remove the
+obsolete row or give your own link a different label, then preview again.
 Manually edited rows count as body text, so purging a target does not erase
 personal annotations in another note.
 

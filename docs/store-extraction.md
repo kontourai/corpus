@@ -489,6 +489,8 @@ Rename and forward-link cases check the stored Markdown as well as reopened
 records. The rename case also purges the target and checks for old labels.
 Upgrade fixtures exercise unchanged referrers from an earlier rename and
 archived forward references after a reindex, with both LF and CRLF.
+Preview and purge refuse a still-ambiguous old label. A hand-edited target
+stays in the body even if the target has a previous title change.
 The Windows job runs these cases separately from the packed restart check.
 
 ## Lazy `records/` creation

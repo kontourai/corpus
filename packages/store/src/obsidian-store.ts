@@ -729,6 +729,7 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
             this.noteSections(meta, id),
             pathIndex,
             markdownLineEnding(meta),
+            meta.updated_at,
           );
 
     // Strip the bookkeeping key before returning — mirrors the destructuring
@@ -892,6 +893,7 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
     groups: Record<string, KitLink[]>,
     pathIndex: PathIndex,
     eol: string,
+    sourceUpdated: unknown,
   ): string {
     const sentinelIdx = findLastSentinelLineIndex(renderedText, sentinel);
 
@@ -914,7 +916,7 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
       bodySection = renderedText.slice(0, sentinelIdx);
       const trailing = renderedText.slice(sentinelIdx + sentinel.length);
       extra = transformGeneratedSections(
-        trailing, groups, (links, row) => this.generatedRow(links, row, pathIndex), () => '', id,
+        trailing, groups, (links, row) => this.generatedRow(links, row, pathIndex, sourceUpdated), () => '', id,
       ).replace(/^(?:\r?\n)+/, '').trimEnd();
       if (extra) {
         // External-edit case: content was hand-added after the real sentinel line that
@@ -959,11 +961,11 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
     return basename(this.resolveStorePath(entry.path), '.md');
   }
 
-  private generatedRow(links: KitLink[], row: string, index: PathIndex): boolean {
+  private generatedRow(links: KitLink[], row: string, index: PathIndex, sourceUpdated: unknown): boolean {
     if (row === this.renderWikiLinks(links, index)) return true;
-    // Before incoming rows were refreshed, a rename left the previous slug
-    // on disk. Require an actual rename in the target's history and an exact
-    // match for every label and delimiter. Never follow links recursively.
+    // A pre-upgrade unresolved target rendered as its exact ID. Require the
+    // source to predate that target. A title change alone proves no old slug.
+    if (typeof sourceUpdated !== 'string') return false;
     let offset = 0;
     for (const link of links) {
       if (offset && !row.startsWith(', ', offset)) return false;
@@ -973,21 +975,16 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
         offset += current.length;
         continue;
       }
-      const slug = /^\[\[([a-z0-9]+(?:-[a-z0-9]+)*)(?=\||\]\])/.exec(row.slice(offset));
-      if (!slug) return false;
-      const suffix = link.label ? '|' + link.label + ']]' : ']]';
-      offset += slug[0].length;
-      if (!row.startsWith(suffix, offset)) return false;
-      offset += suffix.length;
+      const forward = this.renderWikiLinks([link], emptyPathIndex());
+      if (!forward || !row.startsWith(forward, offset)) return false;
       const path = this.getAbsPath(link.target_id, index);
       if (!path) return false;
       const text = this.files.readText(path, VAULT_NOTE_MAX_BYTES);
       if (!text) return false;
       const { meta } = parseMarkdown(text);
-      if (meta.id !== link.target_id || !Array.isArray(meta.mutation_log) ||
-          !meta.mutation_log.some((event) => event?.op === 'update' &&
-            Array.isArray(event.evidence?.fields) &&
-            (event.evidence.fields.includes('title') || event.evidence.fields.includes('category')))) return false;
+      if (meta.id !== link.target_id || typeof meta.created_at !== 'string' ||
+          !(Date.parse(sourceUpdated) < Date.parse(meta.created_at))) return false;
+      offset += forward.length;
     }
     return offset === row.length;
   }
@@ -1015,7 +1012,7 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
       const tail = text.slice(offset);
       const changed = transformGeneratedSections(
         tail, this.noteSections(meta, source),
-        (links, row) => this.generatedRow(links, row, index),
+        (links, row) => this.generatedRow(links, row, index, meta.updated_at),
         (links, prefix) => prefix + this.renderWikiLinks(links, next),
       );
       if (changed === tail) continue;
@@ -2270,6 +2267,26 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
       if (!records.has(id)) throw new KnowledgeRecordNotFoundError(id, this.proposals.isIdentifiable(id));
     }
     const plan = planPurge(requested, records);
+    // An earlier rename did not save the old filename. An unrecognized row
+    // may be that old output or a personal edit, including after a rewrite
+    // moved it above the sentinel. Neither delete it nor promise erasure.
+    for (const id of [...plan.survivors, ...plan.referrers]) {
+      const record = records.get(id)!;
+      const groups = sectionLinks(record.type, record.links);
+      for (const [heading, links] of Object.entries(groups)) {
+        const labels = links.filter((link) => link.label && plan.erased.has(link.target_id));
+        if (!labels.length) continue;
+        const rows = record.body.split(/\r?\n/);
+        for (let i = 0; i + 2 < rows.length; i++) {
+          if (rows[i] !== heading || rows[i + 1] !== '' || !rows[i + 2].startsWith('[[')) continue;
+          if (labels.some((link) => rows[i + 2].includes('|' + link.label + ']]'))) {
+            throw new ReadOnlyStoreError('purge',
+              'ambiguous link row in record ' + id + '. Review the ' + heading +
+              ' section, remove or relabel the stale reference, then preview the purge again.');
+          }
+        }
+      }
+    }
     return { records, plan, proposals: this.proposals.planErase(plan.erased, plan.allErased), reviewedReceipts: this.reviewedReceipts.planRetire(plan.allErased) };
   }
 
