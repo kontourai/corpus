@@ -51,8 +51,9 @@ Corpus recognizes that rendering only if the source predates target creation.
 
 Older renames did not record previous filenames. If an unrecognized row
 under a generated heading still carries a label due for erasure, preview
-and purge both refuse before writing. Both the note and its indexed label
-are checked. Review the named note, remove the
+and purge both refuse before writing. Corpus checks the single-line form
+of both the note and index labels, even after a reindex replaces an old
+label with multiline text. Review the named note, remove the
 obsolete row or give your own link a different label, then preview again.
 Manually edited rows count as body text, so purging a target does not erase
 personal annotations in another note.

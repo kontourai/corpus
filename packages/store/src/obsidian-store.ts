@@ -111,6 +111,7 @@ import {
 import {
   appendUniqueLinks,
   extractWikilinks,
+  inlineLinkLabel,
   mergeLinks,
   sanitizeLinks,
 } from './shared/wikilinks.js';
@@ -2272,13 +2273,17 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
     // moved it above the sentinel. Neither delete it nor promise erasure.
     for (const id of [...plan.survivors, ...plan.referrers]) {
       const record = records.get(id)!;
-      // The graph can still hold the last single-line label of a legacy
-      // record. Check both sources before rewriting either one.
+      // Reindex copies a legacy multiline label verbatim, replacing the old
+      // inline label in the graph. Check how either source would render.
       const groups = sectionLinks(record.type, [...(record.links ?? []), ...(graph.forward[id] ?? [])]);
       const rows = record.body.split(/\r?\n/);
       for (const [heading, links] of Object.entries(groups)) {
-        const labels = new Set(links.filter((link) => link.label && plan.erased.has(link.target_id))
-          .map((link) => '|' + link.label + ']]'));
+        const labels = new Set<string>();
+        for (const link of links) {
+          if (!link.label || !plan.erased.has(link.target_id)) continue;
+          const label = inlineLinkLabel(link.label);
+          if (label) labels.add('|' + label + ']]');
+        }
         if (!labels.size) continue;
         for (let i = 0; i + 2 < rows.length; i++) {
           if (rows[i] !== heading || rows[i + 1] !== '' || !rows[i + 2].startsWith('[[')) continue;

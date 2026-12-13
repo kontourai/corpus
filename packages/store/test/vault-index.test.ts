@@ -343,7 +343,12 @@ describe('vault index selection', () => {
     }
   });
 
-  test.each(['\n', '\r\n'])('LF and CRLF ambiguous erasure checks the last indexed label before multiline repair (%j)', async (eol) => {
+  test.each([
+    { eol: '\n', reindex: false },
+    { eol: '\r\n', reindex: false },
+    { eol: '\n', reindex: true },
+    { eol: '\r\n', reindex: true },
+  ])('LF and CRLF ambiguous erasure checks multiline labels before and after reindex (%j)', async ({ eol, reindex }) => {
     const base = mkdtempSync(join(tmpdir(), 'corpus-vault-ambiguous-label-'));
     temporary.push(base);
     const root = join(base, 'vault');
@@ -356,15 +361,26 @@ describe('vault index selection', () => {
     const links = [{ kind: 'related' as const, target_id: target, label: 'private label' }];
     const id = await store.create({ ...input, title: 'Source', body: 'First', links });
     const file = join(root, JSON.parse(readFileSync(join(root, 'path-index.json'), 'utf8')).by_id[id].path);
-    const note = readFileSync(file, 'utf8').replace('label: private label', 'label: "private\\nlabel"')
+    // Before reindex only the graph remembers the old label. Afterwards only
+    // the single-line rendering of the note's multiline label matches the row.
+    const label = reindex ? 'private\\nlabel' : 'different\\nlabel';
+    const note = readFileSync(file, 'utf8').replace('label: private label', 'label: "' + label + '"')
       .replace('[[new-title|', '[[old-title|').replace(/\r?\n/g, eol);
-    expect(note).toContain('label: "private\\nlabel"');
+    expect(note).toContain('label: "' + label + '"');
     expect(note).toContain('[[old-title|private label]]');
     writeFileSync(file, note);
+    if (reindex) {
+      await store.reindex();
+      const graph = JSON.parse(readFileSync(join(root, 'graph-index.json'), 'utf8'));
+      expect(graph.forward[id][0].label).toBe('private\nlabel');
+    }
     const before = tree(root);
     await expect(store.previewPurge([target])).rejects.toThrow(/ambiguous link row/);
     await expect(store.purge([target], { agent: 'tester', rationale: 'test erasure' })).rejects.toThrow(/ambiguous link row/);
     expect(tree(root)).toEqual(before);
+    writeFileSync(file, note.replace('|private label]]', '|my annotation]]'));
+    await store.purge([target], { agent: 'tester', rationale: 'test erasure' });
+    expect((await open(KitObsidianStoreAdapter, root).get(id))?.body).toContain('[[old-title|my annotation]]');
   });
 
   test('CRLF user annotation survives an unrelated multiline frontmatter label', async () => {
