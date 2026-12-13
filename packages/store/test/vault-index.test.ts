@@ -181,6 +181,73 @@ describe('vault index selection', () => {
     },
   );
 
+  test.each(['\n', '\r\n'])('LF and CRLF generated rows follow target renames and purge (%j)', async (eol) => {
+    const base = mkdtempSync(join(tmpdir(), 'corpus-vault-move-'));
+    temporary.push(base);
+    const root = join(base, 'vault');
+    const reopen = () => new KitObsidianStoreAdapter({
+      storeRoot: root, coordinationDirectory: join(base, 'coordination'),
+      coordinationIdentity: () => () => {}, lock: standaloneFileMutationLock, allowPurge: true,
+    });
+    const store = reopen();
+    const input = { type: 'concept' as const, category: 'research', provenance: { agent: 'tester' } };
+    const target = await store.create({ ...input, title: 'Old title', body: 'Target' });
+    const links = [{ kind: 'related' as const, target_id: target, label: 'original label' }];
+    const id = await store.create({ ...input, title: 'Source', body: 'First', links });
+    const edited = await store.create({ ...input, title: 'Other', body: 'Second', links });
+    const index = JSON.parse(readFileSync(join(root, 'path-index.json'), 'utf8'));
+    const file = join(root, index.by_id[id].path);
+    const other = join(root, index.by_id[edited].path);
+    const note = readFileSync(file, 'utf8').replace(/\r?\n/g, eol);
+    const manual = readFileSync(other, 'utf8').replace('|original label]]', '|my annotation]]');
+    writeFileSync(file, note);
+    writeFileSync(other, manual);
+    await store.update(target, { title: 'New title' }, { agent: 'editor' });
+    expect(readFileSync(other, 'utf8')).toBe(manual);
+    expect(readFileSync(file, 'utf8')).toBe(note.replace('[[old-title|', '[[new-title|'));
+    expect((await reopen().get(id))?.body).toBe('First');
+    expect((await reopen().get(edited))?.body).toContain('[[old-title|my annotation]]');
+    await reopen().update(id, { tags: ['again'] }, { agent: 'tester' });
+    await reopen().purge([target], { agent: 'tester', rationale: 'test erasure' });
+    expect((await reopen().get(id))?.body).toBe('First');
+    expect(readFileSync(file, 'utf8')).not.toMatch(/original label|old-title|new-title/);
+    expect((await reopen().get(edited))?.body).toContain('[[old-title|my annotation]]');
+  });
+
+  test('CRLF generated forward links follow a newly created target', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'corpus-vault-forward-'));
+    temporary.push(base);
+    const root = join(base, 'vault');
+    const store = open(KitObsidianStoreAdapter, root);
+    const input = { type: 'concept' as const, category: 'research', provenance: { agent: 'tester' } };
+    const links = [{ kind: 'related' as const, target_id: 'future', label: 'Reference' }];
+    const id = await store.create({ ...input, title: 'Source', body: 'First', links });
+    const file = join(root, JSON.parse(readFileSync(join(root, 'path-index.json'), 'utf8')).by_id[id].path);
+    const note = readFileSync(file, 'utf8').replace(/\r?\n/g, '\r\n');
+    expect(note).toContain('[[future|Reference]]');
+    writeFileSync(file, note);
+    await store.create({ ...input, id: 'future', title: 'Actual target', body: 'Target' });
+    expect((await open(KitObsidianStoreAdapter, root).get(id))?.body).toBe('First');
+    expect(readFileSync(file, 'utf8')).toBe(note.replace('[[future|', '[[actual-target|'));
+  });
+
+  test('CRLF user annotation survives an unrelated multiline frontmatter label', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'corpus-vault-label-'));
+    temporary.push(base);
+    const root = join(base, 'vault');
+    const store = open(KitObsidianStoreAdapter, root);
+    const input = { type: 'concept' as const, category: 'research', provenance: { agent: 'tester' } };
+    const target = await store.create({ ...input, title: 'Target', body: 'Target' });
+    const links = [{ kind: 'related' as const, target_id: target, label: 'placeholder' }];
+    const id = await store.create({ ...input, title: 'Source', body: 'First', links });
+    const file = join(root, JSON.parse(readFileSync(join(root, 'path-index.json'), 'utf8')).by_id[id].path);
+    const note = readFileSync(file, 'utf8').replace('label: placeholder', 'label: "edited\\nlabel"')
+      .replace('|placeholder]]', '|my annotation]]').replace(/\r?\n/g, '\r\n');
+    writeFileSync(file, note);
+    await store.update(id, { tags: ['again'] }, { agent: 'tester' });
+    expect((await open(KitObsidianStoreAdapter, root).get(id))?.body).toContain('[[target|my annotation]]');
+  });
+
   test('an empty root or one with only plain notes opens as a new vault', async () => {
     const base = mkdtempSync(join(tmpdir(), 'corpus-vault-plain-'));
     temporary.push(base);

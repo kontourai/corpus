@@ -140,16 +140,6 @@ const BODY_SENTINEL_FRONTMATTER_KEY = '_body_sentinel';
 // `_body_sentinel` key (M1 edge case, Wave-2 code review iteration 2): a value that
 // does not match this shape is treated as malformed rather than authoritative.
 const SENTINEL_SHAPE_PATTERN = /^<!-- kit:body-end(?::x+)? -->$/;
-// The exact set of generated-section headings `renderObsidianBody` can append after the
-// sentinel line. Anything else found after the sentinel on read is human-authored
-// content, not adapter output, and is merged back into the body rather than discarded
-// (M2 fix, Wave-2 code review iteration 2 — see `extractUnrecognizedTrailingContent`).
-const GENERATED_SECTION_HEADINGS = [
-  '## Sources',
-  '## Appears In',
-  '## People',
-  '## Related',
-];
 const RAW_CALLOUT_HEADER = '> [!note]- Raw Notes';
 
 /**
@@ -271,50 +261,35 @@ function sectionLinks(type: KitRecordType, links: KitLink[] | undefined): Record
   };
 }
 
-/**
- * Only the heading, blank line and one wikilink row belong to the renderer.
- * Preserve additional prose, similar headings and repeated sections.
- */
-function extractUnrecognizedTrailingContent(
+// Match only complete rows, once per heading. An edited row, an extra paragraph
+// and a similarly named heading all belong to the author. The same walk drives
+// reads and filename changes, which must agree on which bytes Corpus owns.
+function transformGeneratedSections(
   trailing: string,
-  id: string,
   groups: Record<string, KitLink[]>,
-  renderLinks: (links: KitLink[]) => string,
+  render: (links: KitLink[]) => string,
+  replace: (links: KitLink[], prefix: string) => string,
+  warnFor?: string,
 ): string {
-  const trimmed = trailing.replace(/^(?:\r?\n)+/, '');
-  if (!trimmed.trim()) return '';
-  const chunks = trimmed.split(/(\r?\n\r?\n)(?=## )/);
   const consumed = new Set<string>();
-  let remainder = '';
-  for (let i = 0; i < chunks.length; i += 2) {
-    let chunk = chunks[i];
-    const heading = chunk.split(/\r?\n/, 1)[0];
-    if (GENERATED_SECTION_HEADINGS.includes(heading)) {
+  return trailing.replace(
+    /(^|\r?\n\r?\n)(## [^\r\n]+)(?:(\r?\n\r?\n)(\[\[[^\r\n]+))?/g,
+    (whole, before, heading, gap, row) => {
+      if (!Object.hasOwn(groups, heading) || consumed.has(heading)) return whole;
       const links = groups[heading];
-      if (!links.length) {
+      if (!links.length && warnFor) {
         logger.warn(
           'record has a hand-authored heading matching a generated-section prefix, ' +
             'but Station would not generate that section for this record right now ' +
             '(no matching links) — preserving it into the body instead of discarding',
-          { id, heading },
+          { id: warnFor, heading },
         );
-      } else if (!consumed.has(heading)) {
-        const row = /^\r?\n\r?\n([^\r\n]+)(?=\r?\n|$)/.exec(chunk.slice(heading.length));
-        // An older note may have an invalid multiline label in its metadata.
-        // In that case only the target is reliable until the next write repairs it.
-        const legacyLabel = links.length === 1 && /[\r\n]/.test(links[0].label ?? '');
-        const legacyTarget = legacyLabel ? renderLinks([{ ...links[0], label: undefined }]) : '';
-        const priorLabel = row && legacyTarget && row[1].startsWith(legacyTarget.slice(0, -2) + '|')
-          && /^[^\]]*\]\]$/.test(row[1]);
-        if (row && (row[1] === renderLinks(links) || priorLabel)) {
-          consumed.add(heading);
-          chunk = chunk.slice(heading.length + row[0].length).replace(/^(?:\r?\n){1,2}/, '');
-        }
       }
-    }
-    if (chunk) remainder += (remainder ? chunks[i - 1] : '') + chunk;
-  }
-  return remainder.trimEnd();
+      if (!links.length || !row || row !== render(links)) return whole;
+      consumed.add(heading);
+      return replace(links, before + heading + gap);
+    },
+  );
 }
 
 export interface PathIndexEntry {
@@ -679,6 +654,46 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
     return this.resolveStorePath(entry.path);
   }
 
+  private noteSentinel(meta: Record<string, unknown>, id: string, absPath: string): string {
+    const rawSentinelValue = meta[BODY_SENTINEL_FRONTMATTER_KEY];
+    let sentinel = BODY_END_SENTINEL_BASE;
+    if (typeof rawSentinelValue === 'string') {
+      if (SENTINEL_SHAPE_PATTERN.test(rawSentinelValue)) {
+        sentinel = rawSentinelValue;
+      } else {
+        // Reserved-key edge case (M1, Wave-2 code review iteration 2): a user's own,
+        // unrelated `_body_sentinel` frontmatter value doesn't look adapter-generated —
+        // never trust it as a delimiter (it would either crash nothing today, since
+        // `indexOf`/line-matching just fail to find it, but could silently misbehave on
+        // a future format change), fall back to the default sentinel under the same
+        // last-occurrence resolution, and warn so the collision is visible.
+        logger.warn(
+          'record has a malformed _body_sentinel frontmatter value (reserved key; ' +
+            'does not look adapter-generated) — falling back to the default sentinel ' +
+            'and last-occurrence resolution',
+          { id, path: absPath },
+        );
+      }
+    }
+
+    return sentinel;
+  }
+
+  private noteSections(meta: Record<string, unknown>, id: string): Record<string, KitLink[]> {
+    const links = meta.links as KitLink[] | undefined;
+    if (!Array.isArray(links) || !links.some((link) => /[\r\n]/.test(link?.label ?? ''))) {
+      return sectionLinks(meta.type as KitRecordType, links);
+    }
+    // Legacy multiline labels cannot have generated an inline row. Only accept
+    // the exact prior label from the graph for the same source, kind and target.
+    const prior = this.loadGraphForReindex().forward[id] ?? [];
+    return sectionLinks(meta.type as KitRecordType, links.map((link) =>
+      /[\r\n]/.test(link.label ?? '')
+        ? prior.find((edge) => edge.kind === link.kind && edge.target_id === link.target_id) ?? link
+        : link,
+    ));
+  }
+
   private readRecord(id: string, pathIndex: PathIndex, captured?: Buffer): KitRecord | null {
     const absPath = this.getAbsPath(id, pathIndex);
     if (!absPath) return null;
@@ -701,27 +716,6 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
         'Indexed Obsidian record has no id',
       );
 
-    const rawSentinelValue = meta[BODY_SENTINEL_FRONTMATTER_KEY];
-    let sentinel = BODY_END_SENTINEL_BASE;
-    if (typeof rawSentinelValue === 'string') {
-      if (SENTINEL_SHAPE_PATTERN.test(rawSentinelValue)) {
-        sentinel = rawSentinelValue;
-      } else {
-        // Reserved-key edge case (M1, Wave-2 code review iteration 2): a user's own,
-        // unrelated `_body_sentinel` frontmatter value doesn't look adapter-generated —
-        // never trust it as a delimiter (it would either crash nothing today, since
-        // `indexOf`/line-matching just fail to find it, but could silently misbehave on
-        // a future format change), fall back to the default sentinel under the same
-        // last-occurrence resolution, and warn so the collision is visible.
-        logger.warn(
-          'record has a malformed _body_sentinel frontmatter value (reserved key; ' +
-            'does not look adapter-generated) — falling back to the default sentinel ' +
-            'and last-occurrence resolution',
-          { id, path: absPath },
-        );
-      }
-    }
-
     // A tombstone's note has no body to parse; whatever follows its frontmatter is
     // not read, so a hand-edited tombstone cannot serve content.
     const body =
@@ -731,8 +725,8 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
             id,
             meta.type as KitRecordType,
             renderedText,
-            sentinel,
-            sectionLinks(meta.type as KitRecordType, meta.links as KitLink[] | undefined),
+            this.noteSentinel(meta, id, absPath),
+            this.noteSections(meta, id),
             pathIndex,
             markdownLineEnding(meta),
           );
@@ -766,7 +760,7 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
   private writeRecord(
     rawRecord: KitRecord,
     pathIndex: PathIndex,
-    options: { enforceNoteBound?: string } = {},
+    options: { enforceNoteBound?: string; hasIncomingLinks?: boolean } = {},
   ): void {
     // Unconditionally sanitize `links` on the single write path every
     // mutation funnels through — closes the gap the Wave-2 code review
@@ -800,6 +794,7 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
         pathIndex,
       );
       if (newRelPath !== existingEntry.path) {
+        this.refreshIncomingRows(record.id, newRelPath, pathIndex);
         const oldAbs = this.resolveStorePath(existingEntry.path);
         this.files.remove(oldAbs);
         delete pathIndex.by_path[existingEntry.path];
@@ -817,6 +812,7 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
         record.type,
         pathIndex,
       );
+      if (options.hasIncomingLinks) this.refreshIncomingRows(record.id, newRelPath, pathIndex);
       pathIndex.by_id[record.id] = { path: newRelPath, archived: false };
       pathIndex.by_path[newRelPath] = record.id;
       targetRelPath = newRelPath;
@@ -917,9 +913,9 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
     } else {
       bodySection = renderedText.slice(0, sentinelIdx);
       const trailing = renderedText.slice(sentinelIdx + sentinel.length);
-      extra = extractUnrecognizedTrailingContent(trailing, id, groups, (links) =>
-        this.renderWikiLinks(links, pathIndex),
-      );
+      extra = transformGeneratedSections(
+        trailing, groups, (links) => this.renderWikiLinks(links, pathIndex), () => '', id,
+      ).replace(/^(?:\r?\n)+/, '').trimEnd();
       if (extra) {
         // External-edit case: content was hand-added after the real sentinel line that
         // isn't one of the recognized generated sections (M2 fix, Wave-2 code review
@@ -961,6 +957,39 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
     const entry = pathIndex.by_id[id];
     if (!entry) return id;
     return basename(this.resolveStorePath(entry.path), '.md');
+  }
+
+  // A filename change invalidates the generated rows in other notes. Compare
+  // against the old index and stage just the matched rows in the same transaction.
+  // The derived reverse graph can omit archived notes after a reindex.
+  private refreshIncomingRows(id: string, newPath: string, index: PathIndex): void {
+    const oldSlug = this.idToFilename(id, index);
+    const newSlug = basename(newPath, '.md');
+    if (oldSlug === newSlug) return;
+    const next = { ...index, by_id: { ...index.by_id, [id]: { path: newPath, archived: false } } };
+    for (const [source, entry] of Object.entries(index.by_id)) {
+      if (source === id) continue;
+      const path = this.resolveStorePath(entry.path);
+      const text = this.files.readText(path, VAULT_NOTE_MAX_BYTES);
+      if (!text?.includes('[[' + oldSlug)) continue;
+      const { meta, body } = parseMarkdown(text);
+      if (meta.id !== source) throw new KnowledgeStoreCorruptionError('Referrer identity mismatch');
+      if (meta.status === 'purged') continue;
+      const sentinel = this.noteSentinel(meta, source, path);
+      const start = findLastSentinelLineIndex(body, sentinel);
+      if (start < 0) continue;
+      const offset = text.length - body.length + start + sentinel.length;
+      const tail = text.slice(offset);
+      const changed = transformGeneratedSections(
+        tail, this.noteSections(meta, source),
+        (links) => this.renderWikiLinks(links, index),
+        (links, prefix) => prefix + this.renderWikiLinks(links, next),
+      );
+      if (changed === tail) continue;
+      const updated = text.slice(0, offset) + changed;
+      this.assertNoteFits(updated, 'refresh incoming links');
+      this.files.writeText(path, updated);
+    }
   }
 
   private renderWikiLinks(linkList: KitLink[], pathIndex: PathIndex): string {
@@ -1190,10 +1219,13 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
 
     const record = this.newRecord(input, id, now, aliases, links, fresh, sourceRefs, origin);
 
-    this.writeRecord(record, pathIndex, { enforceNoteBound: 'create' });
+    const graph = this.loadGraph();
+    this.writeRecord(record, pathIndex, {
+      enforceNoteBound: 'create',
+      hasIncomingLinks: Boolean(graph.reverse[id]?.length),
+    });
     this.savePathIndex(pathIndex);
 
-    const graph = this.loadGraph();
     addLinksToGraph(graph, id, links);
     this.saveGraph(graph);
 

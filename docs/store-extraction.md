@@ -485,6 +485,8 @@ The [vault tests](../packages/store/test/vault-index.test.ts) check that
 unindexed records cause a refusal and generated links stay outside the body.
 They also verify that metadata edits preserve leading blank lines, blank
 callout lines, edits to link rows and text below generated links.
+Rename and forward-link cases check the stored Markdown as well as reopened
+records. The rename case also purges the target and checks for old labels.
 The Windows job runs these cases separately from the packed restart check.
 
 ## Lazy `records/` creation

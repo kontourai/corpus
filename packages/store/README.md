@@ -41,7 +41,12 @@ line endings is occupied and requires index repair.
 Metadata updates preserve blank lines at the start of a body. In Obsidian
 notes, keep personal annotations in the body when possible. If you edit a
 generated link row or add paragraphs below it, Corpus keeps that text in
-the body and regenerates the links from metadata.
+the body and regenerates the links from metadata. A filename change scans
+indexed notes for generated links to that target, including archived notes.
+Corpus updates matching rows in the same transaction as the move. Creating
+a target also refreshes forward references recorded in the link index.
+Manually edited rows count as body text, so purging a target does not erase
+personal annotations in another note.
 
 ## Owner decisions
 
