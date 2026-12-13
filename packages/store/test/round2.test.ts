@@ -11,9 +11,30 @@ function temporary() { const base = realpathSync(mkdtempSync(join(tmpdir(), 'cor
 function recordPath(profile: string, root: string, id: string): string {
   return profile === 'default' ? join(root, 'records', `${id}.md`) : join(root, JSON.parse(readFileSync(join(root, 'path-index.json'), 'utf8')).by_id[id].path);
 }
-function yaml(text: string): Record<string, unknown> { return load(text.slice(4, text.indexOf('\n---\n', 4))) as Record<string, unknown>; }
+function yaml(text: string): Record<string, unknown> {
+  const envelope = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text);
+  if (!envelope) throw new Error('Expected a Markdown record');
+  return load(envelope[1]) as Record<string, unknown>;
+}
 for (const [profile, Constructor] of [['default', KitDefaultStoreAdapter], ['vault', KitObsidianStoreAdapter]] as const) {
   describe(`${profile} round-2 data preservation`, () => {
+    test('CRLF records survive reads, metadata updates, and identity scans', async () => {
+      const base = temporary();
+      const root = join(base, 'store');
+      const options = { storeRoot: root, lock: standaloneFileMutationLock, coordinationDirectory: join(base, 'coordination'), coordinationIdentity: () => () => {} };
+      const store = new Constructor(options);
+      const input = { type: 'raw' as const, title: 'Record', category: 'engineering', body: 'One\nTwo', provenance: { agent: 'fixture' } };
+      const id = await store.create(input);
+      const file = recordPath(profile, root, id);
+      const windows = readFileSync(file, 'utf8').replace(/\r?\n/g, '\r\n');
+      writeFileSync(file, windows);
+      expect((await store.get(id))?.body).toBe('One\r\nTwo');
+      expect(readFileSync(file, 'utf8')).toBe(windows);
+      await store.create({ ...input, title: 'Another' });
+      await store.update(id, { tags: ['after'] }, { agent: 'editor' });
+      expect(await new Constructor(options).get(id)).toMatchObject({ tags: ['after'], body: 'One\r\nTwo' });
+      expect(readFileSync(file, 'utf8')).not.toMatch(/(?<!\r)\n|\r\r/);
+    });
     for (const name of ['literal', 'strip', 'folded', 'kit-sequence', 'flow']) {
       test(`following keys and parsed values survive ${name} update`, async () => {
         const base = temporary(); const root = join(base, 'store');
@@ -23,7 +44,7 @@ for (const [profile, Constructor] of [['default', KitDefaultStoreAdapter], ['vau
         await store.create({ id: 'round2-record', type: 'concept', title: 'Record', category: 'engineering', body, provenance: { agent: 'fixture' } });
         const file = recordPath(profile, root, 'round2-record');
         const rendered = readFileSync(file, 'utf8');
-        writeFileSync(file, fixture.slice(0, fixture.indexOf('\n---\n', 4)) + rendered.slice(rendered.indexOf('\n---\n', 4)));
+        writeFileSync(file, fixture.slice(0, fixture.search(/\r?\n---\r?\n/)) + rendered.slice(rendered.indexOf('\n---\n', 4)));
         const before = structuredClone(await store.get('round2-record')) as unknown as Record<string, unknown>;
         await store.update('round2-record', { title: 'Updated', expires_at: '2030-01-01T00:00:00.000Z', tags: ['following'] }, { agent: 'editor' });
         const after = structuredClone(await store.get('round2-record')) as unknown as Record<string, unknown>;

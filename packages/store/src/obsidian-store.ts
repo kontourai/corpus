@@ -69,7 +69,7 @@ import { assertCompiledSource } from './shared/compiled-source.js';
 import { confidenceOnCreate, confidenceOnUpdate } from './shared/confidence.js';
 import { expiryFilter, freshnessPatch } from './shared/freshness.js';
 import { includesHistory, isHistorical } from './shared/lifecycle.js';
-import { parseMarkdown, serializeMarkdown } from './shared/frontmatter.js';
+import { markdownLineEnding, parseMarkdown, serializeMarkdown } from './shared/frontmatter.js';
 import {
   addLinksToGraph,
   assertGraphIndex,
@@ -248,7 +248,7 @@ function findLastSentinelLineIndex(
   sentinel: string,
 ): number {
   const pattern = new RegExp(
-    `(?:^|\\n)(${escapeForRegExp(sentinel)})(?=\\n|$)`,
+    `(?:^|\\n)(${escapeForRegExp(sentinel)})(?=\\r?\\n|$)`,
     'g',
   );
   let lastIndex = -1;
@@ -336,9 +336,9 @@ function extractUnrecognizedTrailingContent(
   id: string,
   availability: Record<string, boolean>,
 ): string {
-  const trimmed = trailing.replace(/^\n+/, '');
+  const trimmed = trailing.replace(/^(?:\r?\n)+/, '');
   if (!trimmed.trim()) return '';
-  const chunks = trimmed.split(/\n\n(?=## )/);
+  const chunks = trimmed.split(/\r?\n\r?\n(?=## )/);
   const unrecognized: string[] = [];
   for (const chunk of chunks) {
     const matchedPrefix = KNOWN_TRAILING_SECTION_PREFIXES.find((prefix) =>
@@ -986,13 +986,13 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
 
     let body: string;
     if (type === 'raw') {
-      const lines = bodySection.split('\n');
+      const lines = bodySection.replace(/\r?\n$/, '').split('\n');
       const bodyLines: string[] = [];
       for (let i = 1; i < lines.length; i++) {
         const line = lines[i];
         if (line.startsWith('> ')) {
           bodyLines.push(line.slice(2));
-        } else if (line === '>') {
+        } else if (line === '>' || line === '>\r') {
           bodyLines.push('');
         } else {
           break;
@@ -1038,15 +1038,16 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
     // this guard exists for any OTHER free-text field that might one day render into
     // a generated section, and for pre-fix/externally-authored records whose on-disk
     // `label` predates the write-side sanitization.
+    const eol = markdownLineEnding(record);
     const renderSection = (heading: string, linkList: KitLink[]): string =>
-      neutralizeSentinelShapedLines(`${heading}\n\n${wikiLinks(linkList)}`, {
+      neutralizeSentinelShapedLines(`${heading}${eol}${eol}${wikiLinks(linkList)}`, {
         id: record.id,
         section: heading,
       });
 
     let bodyPart: string;
     if (record.type === 'raw') {
-      bodyPart = `${RAW_CALLOUT_HEADER}\n> ${record.body.replace(/\n/g, '\n> ')}`;
+      bodyPart = `${RAW_CALLOUT_HEADER}${eol}> ${record.body.replace(/\n/g, '\n> ')}`;
     } else {
       bodyPart = record.body;
     }
@@ -1055,7 +1056,7 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
     // (post raw-callout-quoting, if any) — not the raw `record.body` — so a
     // collision hiding behind the `"> "` quoting prefix is caught too (H1 fix).
     const sentinel = chooseBodySentinel(bodyPart);
-    const parts = [`${bodyPart}\n${sentinel}`];
+    const parts = [`${bodyPart}${eol}${sentinel}`];
 
     if (sourceLinks.length > 0) {
       parts.push(renderSection('## Sources', sourceLinks));
@@ -1070,7 +1071,7 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
       parts.push(renderSection('## Related', relatedLinks));
     }
 
-    return { text: parts.join('\n\n'), sentinel };
+    return { text: parts.join(eol + eol), sentinel };
   }
 
   /**
@@ -1386,26 +1387,11 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
         let meta: Record<string, unknown>;
         let body: string;
         try {
-          const frontmatterEnd = text.indexOf('\n---\n', 3);
-          if (
-            /^(?:\uFEFF)?---(?:\r?\n|$)/.test(text) &&
-            (!text.startsWith('---\n') || frontmatterEnd === -1)
-          )
-            throw new Error('Unsupported or unterminated frontmatter');
-          // Empty envelopes are ordinary notes; js-yaml rejects empty documents.
-          if (
-            text.startsWith('---\n') &&
-            text.slice(4, frontmatterEnd).trim() === ''
-          ) {
-            meta = {};
-            body = text.slice(frontmatterEnd + 5);
-          } else {
-            ({ meta, body } = parseMarkdown(text, {
-              maxDepth: 32,
-              maxAliases: 50,
-              maxTotalMergeKeys: 1000,
-            }));
-          }
+          ({ meta, body } = parseMarkdown(text, {
+            maxDepth: 32,
+            maxAliases: 50,
+            maxTotalMergeKeys: 1000,
+          }));
         } catch (error) {
           throw new KnowledgeStoreCorruptionError(
             'Obsidian identity inspection encountered invalid frontmatter',

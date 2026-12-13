@@ -58,6 +58,8 @@ jobs:
           cache: npm
       - run: npm ci --no-fund --no-audit
       - run: npm run build --workspace=@kontourai/corpus-store
+      - name: Read and update Windows Markdown records
+        run: npm run test --workspace=@kontourai/corpus-store -- test/codec.test.ts test/round2.test.ts test/vault-index.test.ts -t "CRLF|mixed delimiters|byte for byte|following keys|old Kit writer"
       - name: Packed Windows store publication and restart
         shell: pwsh
         run: |

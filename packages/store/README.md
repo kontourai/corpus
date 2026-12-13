@@ -30,6 +30,14 @@ mandatory. On Windows both adapters reject this option before creating the
 root, and explicit binding initialization refuses to write. This option
 does not certify the filesystem or hardware against power loss.
 
+## Markdown line endings
+
+Both adapters read LF and CRLF frontmatter. New records use LF. When updating
+an existing record, Corpus uses the opening delimiter's line ending for the
+YAML and generated separators. It does not convert the entire note or rewrite
+a file just to read it. An unindexed vault containing a record with CRLF
+line endings is occupied and requires index repair.
+
 ## Owner decisions
 
 The [conformance vectors](../conformance/README.md) encode the owner's

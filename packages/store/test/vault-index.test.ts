@@ -103,6 +103,38 @@ describe('vault index selection', () => {
     expect(tree(root)).toEqual(notes);
   });
 
+  test('a CRLF note alone prevents an unindexed vault from appearing empty', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'corpus-vault-crlf-'));
+    temporary.push(base);
+    const root = join(base, 'vault');
+    const store = open(KitObsidianStoreAdapter, root);
+    const file = join(root, 'external.md');
+    writeFileSync(file, '---\r\nid: external\r\ntype: raw\r\n---\r\n\r\nText');
+    const before = tree(root);
+    await expect(store.listByType('raw')).rejects.toThrow(/holds records but has no path-index/);
+    expect(tree(root)).toEqual(before);
+  });
+
+  test('CRLF generated sections stay outside the note body after reopen', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'corpus-vault-sections-'));
+    temporary.push(base);
+    const root = join(base, 'vault');
+    const store = open(KitObsidianStoreAdapter, root);
+    const input = { type: 'concept' as const, category: 'research', provenance: { agent: 'tester' } };
+    const target = await store.create({ ...input, title: 'Target', body: 'Related note' });
+    const id = await store.create({ ...input, title: 'Source', body: 'First\nSecond', links: [{ kind: 'related', target_id: target }] });
+    const file = join(root, JSON.parse(readFileSync(join(root, 'path-index.json'), 'utf8')).by_id[id].path);
+    const note = readFileSync(file, 'utf8').replace(/\r?\n/g, '\r\n');
+    expect(note).toContain('\r\n## Related\r\n');
+    writeFileSync(file, note);
+    expect((await store.get(id))?.body).toBe('First\r\nSecond');
+    await store.update(id, { tags: ['updated'] }, { agent: 'tester' });
+    expect((await open(KitObsidianStoreAdapter, root).get(id))?.body).toBe('First\r\nSecond');
+    const updated = readFileSync(file, 'utf8');
+    expect(updated.match(/## Related/g)).toHaveLength(1);
+    expect(updated).not.toMatch(/(?<!\r)\n|\r\r/);
+  });
+
   test('an empty root or one with only plain notes opens as a new vault', async () => {
     const base = mkdtempSync(join(tmpdir(), 'corpus-vault-plain-'));
     temporary.push(base);
