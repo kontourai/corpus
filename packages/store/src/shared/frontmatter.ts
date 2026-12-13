@@ -174,7 +174,8 @@ export function parseMarkdown(text: string, options?: Pick<LoadOptions, 'maxDept
   const end = closing.exec(text);
   if (!end) throw new Error('Unterminated frontmatter');
   const raw = text.slice(opening[0].length, end.index);
-  const body = text.slice(closing.lastIndex).replace(/^(?:\r?\n)+/, '');
+  // The serializer owns one blank line. Further line breaks belong to the body.
+  const body = text.slice(closing.lastIndex).replace(/^\r?\n/, '');
   if (!raw.trim()) return { meta: {}, body };
   let source = raw;
   let offset = (position: number) => position;

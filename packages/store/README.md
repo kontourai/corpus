@@ -38,6 +38,11 @@ YAML and generated separators. It does not convert the entire note or rewrite
 a file just to read it. An unindexed vault containing a record with CRLF
 line endings is occupied and requires index repair.
 
+Metadata updates preserve blank lines at the start of a body. In Obsidian
+notes, keep personal annotations in the body when possible. If you edit a
+generated link row or add paragraphs below it, Corpus keeps that text in
+the body and regenerates the links from metadata.
+
 ## Owner decisions
 
 The [conformance vectors](../conformance/README.md) encode the owner's

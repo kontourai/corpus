@@ -18,6 +18,16 @@ function yaml(text: string): Record<string, unknown> {
 }
 for (const [profile, Constructor] of [['default', KitDefaultStoreAdapter], ['vault', KitObsidianStoreAdapter]] as const) {
   describe(`${profile} round-2 data preservation`, () => {
+    test('an LF envelope preserves a leading CRLF in the body through an update', async () => {
+      const base = temporary();
+      const root = join(base, 'store');
+      const store = new Constructor({ storeRoot: root, lock: standaloneFileMutationLock, coordinationDirectory: join(base, 'coordination'), coordinationIdentity: () => () => {} });
+      const body = '\r\nFirst';
+      const id = await store.create({ type: 'concept', title: 'Blank line', category: 'engineering', body, provenance: { agent: 'fixture' } });
+      expect((await store.get(id))?.body).toBe(body);
+      await store.update(id, { tags: ['after'] }, { agent: 'editor' });
+      expect((await store.get(id))?.body).toBe(body);
+    });
     test('CRLF records survive reads, metadata updates, and identity scans', async () => {
       const base = temporary();
       const root = join(base, 'store');

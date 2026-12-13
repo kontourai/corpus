@@ -115,6 +115,20 @@ describe('vault index selection', () => {
     expect(tree(root)).toEqual(before);
   });
 
+  test('a bare blank callout line keeps its CRLF on a metadata edit', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'corpus-vault-raw-'));
+    temporary.push(base);
+    const root = join(base, 'vault');
+    const store = open(KitObsidianStoreAdapter, root);
+    const id = await store.create({ type: 'raw', title: 'Quote', category: 'research', body: 'One\n\nTwo', provenance: { agent: 'tester' } });
+    const file = join(root, JSON.parse(readFileSync(join(root, 'path-index.json'), 'utf8')).by_id[id].path);
+    const edited = readFileSync(file, 'utf8').replace('\n> \n', '\n>\n').replace(/\r?\n/g, '\r\n');
+    expect(edited).toContain('> One\r\n>\r\n> Two');
+    writeFileSync(file, edited);
+    await store.update(id, { tags: ['updated'] }, { agent: 'tester' });
+    expect((await store.get(id))?.body).toBe('One\r\n\r\nTwo');
+  });
+
   test('CRLF generated sections stay outside the note body after reopen', async () => {
     const base = mkdtempSync(join(tmpdir(), 'corpus-vault-sections-'));
     temporary.push(base);
@@ -133,7 +147,39 @@ describe('vault index selection', () => {
     const updated = readFileSync(file, 'utf8');
     expect(updated.match(/## Related/g)).toHaveLength(1);
     expect(updated).not.toMatch(/(?<!\r)\n|\r\r/);
+
+    // Leave the envelope LF while a Windows editor changes the rendered tail.
+    const mixed = updated.replace(/^[\s\S]*?---\r\n\r\n/, (header) => header.replace(/\r\n/g, '\n'));
+    const extra = 'Keep this paragraph.\r\n\r\n## Related work\r\n\r\nKeep these interview findings.';
+    writeFileSync(file, mixed + '\r\n\r\n' + extra);
+    await store.update(id, { tags: ['again'] }, { agent: 'tester' });
+    const body = (await open(KitObsidianStoreAdapter, root).get(id))?.body;
+    expect(body).toContain(extra);
+    expect(updated).toContain('[[target]]');
+    expect(body).not.toContain('[[target]]');
+    expect(readFileSync(file, 'utf8').match(/Keep these interview findings\./g)).toHaveLength(1);
   });
+
+  test.each(['[[target]] interview notes [[another]]', '[[my-own-link]]', '[[target|my annotation]]'])(
+    'CRLF edits inside a generated link row survive a metadata update (%s)',
+    async (row) => {
+      const base = mkdtempSync(join(tmpdir(), 'corpus-vault-row-'));
+      temporary.push(base);
+      const root = join(base, 'vault');
+      const store = open(KitObsidianStoreAdapter, root);
+      const input = { type: 'concept' as const, category: 'research', provenance: { agent: 'tester' } };
+      const target = await store.create({ ...input, title: 'Target', body: 'Related note' });
+      const id = await store.create({ ...input, title: 'Source', body: 'First', links: [{ kind: 'related', target_id: target }] });
+      const file = join(root, JSON.parse(readFileSync(join(root, 'path-index.json'), 'utf8')).by_id[id].path);
+      const note = readFileSync(file, 'utf8').replace(/\r?\n/g, '\r\n');
+      expect(note).toContain('## Related\r\n\r\n[[target]]');
+      writeFileSync(file, note.replace('[[target]]', row));
+      await store.update(id, { tags: ['updated'] }, { agent: 'tester' });
+      expect((await open(KitObsidianStoreAdapter, root).get(id))?.body).toBe(
+        'First\r\n\r\n## Related\r\n\r\n' + row,
+      );
+    },
+  );
 
   test('an empty root or one with only plain notes opens as a new vault', async () => {
     const base = mkdtempSync(join(tmpdir(), 'corpus-vault-plain-'));
