@@ -4,6 +4,10 @@
 
 Until `0.1.0-next.5`, these entries lived in the root changelog's unreleased section. Each is listed under the first prerelease published from `main` after it merged. Pull requests that had no entry at the time are listed by title.
 
+## 0.1.0-next.7
+
+- Restore Windows root creation, binding recovery, transaction publication and purge. File flushes remain mandatory. Windows skips unsupported directory flushes and supports process restart recovery only. Hosts requiring directory fsync can set `requireDirectorySync: true` to refuse Windows before scaffolding.
+
 ## 0.1.0-next.6
 
 - Add an optional create-proposal producer result that reports this invocation’s creation or keyed reuse and the state observed inside its transaction. The existing ID-only API remains available.

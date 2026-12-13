@@ -35,6 +35,8 @@ try {
     writeFileSync(join(directory, 'package.json'), JSON.stringify({ private: true, type: 'module', scripts: {} }));
   }
   console.log(run('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', store, conformance], js));
+  cpSync(join(packageRoot, 'test/publication.mjs'), join(js, 'publication.mjs'));
+  console.log(run(process.execPath, ['publication.mjs'], js));
   writeFileSync(join(js, 'probe.mjs'), `
 import assert from 'node:assert/strict';
 import { KitDefaultStoreAdapter, KitObsidianStoreAdapter, standaloneFileMutationLock, reviewedConfidenceCandidateDigest } from '@kontourai/corpus-store';

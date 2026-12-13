@@ -9,8 +9,26 @@ The extraction preserved Station semantics at
 `2479f38b1ab062e2d9cd6df9f8fa2cdbeee1d136`; its only codec change preserves text
 scalars from old Knowledge Kit writers. Later changes implement the owner's
 decisions one at a time; see [Owner decisions](#owner-decisions). Version
-`0.1.0-next.6` is intended for the `next` npm dist-tag through the
+`0.1.0-next.7` is intended for the `next` npm dist-tag through the
 [workspace publish workflow](../../README.md#publishing-the-store-workspaces).
+
+## Filesystem requirements and recovery
+
+Both adapters require a private coordination directory, atomic same-directory
+replacement and hard links for marker installation. On Windows the host must
+restrict access using ACLs. Unix mode bits cannot establish Windows privacy.
+
+Corpus flushes marker, journal and record files before publication. On POSIX
+it also syncs the containing directory after marker installation or recovery,
+file replacement and unlink. Node cannot flush directories on Windows, so
+Corpus skips that step there. The journal supports recovery after a process
+exit on a running system. Windows offers no guarantee here against power loss
+or OS crashes, which can lose or reorder directory changes.
+
+Set `requireDirectorySync: true` in the store options if directory sync is
+mandatory. On Windows both adapters reject this option before creating the
+root, and explicit binding initialization refuses to write. This option
+does not certify the filesystem or hardware against power loss.
 
 ## Owner decisions
 

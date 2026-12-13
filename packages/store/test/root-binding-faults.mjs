@@ -15,13 +15,13 @@ function run(label, pattern, pass) {
   console.log(`${label}: exit ${r.status}`);
 }
 const cases = [
-  ['inode-guard', 'info.dev !== current.dev || info.ino !== current.ino || current.nlink !== 2 ||', 'false ||', 'scaffold recovery leaves unrelated', 'src/shared/file-transactions.ts'],
+  ['inode-guard', ['info.nlink !== 2n ||', 'info.dev !== current.dev || info.ino !== current.ino || current.nlink !== 2n ||'], ['false ||', 'false ||'], 'scaffold recovery leaves unrelated', 'src/shared/file-transactions.ts'],
   ['lookalike', ["if (!entry.isFile() || entry.isSymbolicLink()) continue;", "} catch {\n      // A lookalike may be a symlink, socket, inaccessible or concurrently removed.\n      // It is not authority to delete; keep looking for the marker's actual twin.\n      continue;\n    }"], ['if (false) continue;', '} catch (error) { throw error; }'], 'scaffold recovery skips a', 'src/shared/file-transactions.ts'],
   ['mismatch', "adapter.rootBinding() !== expected", 'false', 'matches canonical aliases'],
   ['overwrite', 'scaffoldNewRootIdentity(options.storeRoot);', "files.writeText(join(options.storeRoot, '.corpus-root-id'), 'a'.repeat(64));", 'initialization does not replace|initialization never'],
-  ['fifo', ' | constants.O_NONBLOCK', '', 'FIFO marker'],
+  ['fifo', ['!entry.isFile() || entry.isSymbolicLink()', ' | constants.O_NONBLOCK'], ['false', ''], 'FIFO marker'],
   ['scaffold-recovery', 'settleScaffoldMarker(options.storeRoot);', 'void 0;', 'completed marker left'],
-  ['marker-validation', "if (!stat.isFile() || stat.nlink !== 1 || stat.size !== 64)", "if (false)", 'malformed markers'],
+  ['marker-validation', "if (!stat.isFile() || stat.nlink !== 1n || stat.size !== 64n)", "if (false)", 'malformed markers'],
 ];
 if (process.platform !== 'win32' && process.getuid?.() !== 0) cases.push(['unreadable-lookalike', "} catch {\n      // A lookalike may be a symlink, socket, inaccessible or concurrently removed.\n      // It is not authority to delete; keep looking for the marker's actual twin.\n      continue;\n    }", '} catch (error) { throw error; }', 'scaffold recovery skips an unreadable regular lookalike', 'src/shared/file-transactions.ts']);
 for (const [name, before, after, pattern, file = 'src/root-binding.ts'] of cases) {

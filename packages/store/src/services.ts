@@ -10,6 +10,8 @@ export interface Diagnostics {
 }
 export interface StoreOptions {
   storeRoot: string;
+  /** Refuse platforms without directory fsync before scaffolding or starting transactions. */
+  requireDirectorySync?: boolean;
   /** Final private directory, e.g. <Station home>/coordination/knowledge-file-transactions. */
   coordinationDirectory: string;
   lock: FileMutationLock;
@@ -31,6 +33,12 @@ export interface StoreOptions {
 export type ResolvedServices = Required<Pick<StoreOptions, 'coordinationDirectory' | 'lock' | 'coordinationIdentity' | 'clock' | 'ids'>> & Pick<StoreOptions, 'diagnostics' | 'transactionObserver' | 'allowPurge' | 'allowReviewedConfidence'>;
 export const serviceScope = new AsyncLocalStorage<ResolvedServices>();
 export function resolveServices(options: Omit<StoreOptions, 'storeRoot'>): ResolvedServices {
+  if (options?.requireDirectorySync !== undefined && typeof options.requireDirectorySync !== 'boolean') {
+    throw new TypeError('requireDirectorySync must be a boolean');
+  }
+  if (options?.requireDirectorySync && process.platform === 'win32') {
+    throw new Error('Directory fsync is unavailable on Windows');
+  }
   if (typeof options?.lock !== 'function') throw new Error('Explicit lock is required');
   if (typeof options.coordinationDirectory !== 'string' || !isAbsolute(options.coordinationDirectory)) throw new Error('Explicit absolute coordinationDirectory is required');
   if (typeof options.coordinationIdentity !== 'function') throw new Error('Explicit coordinationIdentity is required');
