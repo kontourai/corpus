@@ -2256,7 +2256,7 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
     const pathIndex = this.loadPathIndex();
     // Commit rewrites both derived indexes and refuses a corrupt one, so a preview must too: otherwise
     // it would show effects that the confirmed purge then cannot carry out. Neither is written here.
-    this.loadGraph();
+    const graph = this.loadGraph();
     this.loadAliasIndex();
     const records = new Map<string, KitRecord>();
     for (const id of Object.keys(pathIndex.by_id)) {
@@ -2272,14 +2272,17 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
     // moved it above the sentinel. Neither delete it nor promise erasure.
     for (const id of [...plan.survivors, ...plan.referrers]) {
       const record = records.get(id)!;
-      const groups = sectionLinks(record.type, record.links);
+      // The graph can still hold the last single-line label of a legacy
+      // record. Check both sources before rewriting either one.
+      const groups = sectionLinks(record.type, [...(record.links ?? []), ...(graph.forward[id] ?? [])]);
+      const rows = record.body.split(/\r?\n/);
       for (const [heading, links] of Object.entries(groups)) {
-        const labels = links.filter((link) => link.label && plan.erased.has(link.target_id));
-        if (!labels.length) continue;
-        const rows = record.body.split(/\r?\n/);
+        const labels = new Set(links.filter((link) => link.label && plan.erased.has(link.target_id))
+          .map((link) => '|' + link.label + ']]'));
+        if (!labels.size) continue;
         for (let i = 0; i + 2 < rows.length; i++) {
           if (rows[i] !== heading || rows[i + 1] !== '' || !rows[i + 2].startsWith('[[')) continue;
-          if (labels.some((link) => rows[i + 2].includes('|' + link.label + ']]'))) {
+          if ([...labels].some((suffix) => rows[i + 2].includes(suffix))) {
             throw new ReadOnlyStoreError('purge',
               'ambiguous link row in record ' + id + '. Review the ' + heading +
               ' section, remove or relabel the stale reference, then preview the purge again.');
