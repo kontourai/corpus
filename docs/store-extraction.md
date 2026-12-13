@@ -2,7 +2,8 @@
 
 The owner-dispatched [workspace publish workflow](../README.md#publishing-the-store-workspaces)
 publishes matching Store and Conformance versions. The current workspace version
-is `0.1.0-next.3`.
+is `0.1.0-next.7`. The `0.1.0-next.6` publication was cancelled before it shipped.
+The optional create-proposal producer result first ships with `0.1.0-next.7`.
 The packed TypeScript consumer now pins `@types/node@24.19.2` alongside
 `typescript@5.9.3`, with install scripts disabled. It optionally exports the
 exact tested Store and Conformance tarballs plus their SHA-256 hashes for the
@@ -441,6 +442,37 @@ now `{}`.
 EXECUTED on macOS, Node 24.19.0: 123 store vectors per profile, all 123
 passing, with no expected failure and no unexpected result, for both default
 and vault.
+
+## Windows publication and restart recovery
+
+On Windows x64 with Node 24.18.0, the default adapter at Corpus base
+`7e83fca` failed on both C: and E: when the store root was absent. The
+constructor linked `.corpus-root-id` and then threw `EPERM` from directory
+`fsync`. The test used a private sibling coordination directory and a lock
+that throws if called. Seeing the marker therefore did not establish that
+construction had succeeded.
+
+The shared transaction layer now skips directory flushes on Windows during
+marker installation and repair, journal and target replacement, and unlink.
+POSIX retains directory sync. Both platforms flush files before publication.
+Windows hosts must provide private ACLs. Recovery checks the full device and
+file IDs of the marker and its temporary hard link, and applies Unix ownership
+and mode checks where supported. It never replaces an existing marker.
+After interrupted scaffolding, explicitly call `initializeRootBinding` under
+the host lock and reconstruct the adapter before checking its binding.
+
+The [packed consumer probe](../packages/store/test/publication.mjs) passed
+on both Windows volumes. It exits before and after marker installation,
+interrupts a transaction after one target and a purge after commit, and checks
+recovery on reopen. Injected file flush and journal removal errors must still
+surface. The Windows CI job runs this probe on Node 24. The Linux packed
+consumer jobs run it on Node 22 and 24.
+
+This evidence covers process exit while the OS stays up. A power failure or
+OS crash can lose or reorder directory changes on Windows. Hosts requiring
+directory sync can set `requireDirectorySync: true` to reject Windows before
+scaffolding or explicit marker initialization. The probe does not qualify
+mixed-host locking, hardware durability or every Windows filesystem.
 
 ## Lazy `records/` creation
 
