@@ -30,6 +30,34 @@ mandatory. On Windows both adapters reject this option before creating the
 root, and explicit binding initialization refuses to write. This option
 does not certify the filesystem or hardware against power loss.
 
+## Markdown line endings
+
+Both adapters read LF and CRLF frontmatter. New records use LF. When updating
+an existing record, Corpus uses the opening delimiter's line ending for the
+YAML and generated separators. It does not convert the entire note or rewrite
+a file just to read it. An unindexed vault containing a record with CRLF
+line endings is occupied and requires index repair.
+
+Metadata updates preserve blank lines at the start of a body. In Obsidian
+notes, keep personal annotations in the body when possible. If you edit a
+generated link row or add paragraphs below it, Corpus keeps that text in
+the body and regenerates the links from metadata. A filename change scans
+indexed notes for generated links to that target, including archived notes.
+Corpus updates matching rows in the same transaction as the move. Creating
+a target also refreshes forward references found during the physical
+identity scan, including archived records omitted by a reindex. Older
+vaults can have unresolved links that still use an exact target ID.
+Corpus recognizes that rendering only if the source predates target creation.
+
+Older renames did not record previous filenames. If an unrecognized row
+under a generated heading still carries a label due for erasure, preview
+and purge both refuse before writing. Corpus checks the single-line form
+of both the note and index labels, even after a reindex replaces an old
+label with multiline text. Review the named note, remove the
+obsolete row or give your own link a different label, then preview again.
+Manually edited rows count as body text, so purging a target does not erase
+personal annotations in another note.
+
 ## Owner decisions
 
 The [conformance vectors](../conformance/README.md) encode the owner's

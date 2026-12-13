@@ -32,6 +32,12 @@ const logger = diagnostics;
 // `lastIndex` state to leak between calls).
 const LABEL_LINE_BREAK_PATTERN = /[\r\n\u2028\u2029]/;
 
+/** The exact text a write would use, without logging label contents during a read. */
+export function inlineLinkLabel(label: string): string | undefined {
+  if (!LABEL_LINE_BREAK_PATTERN.test(label)) return label;
+  return label.replace(/[\r\n\u2028\u2029]+/g, ' ').trim() || undefined;
+}
+
 /**
  * Collapse any embedded line break(s) in a `KitLink.label` value to a single space
  * and trim, warning when a collapse actually occurs. Returns the label unchanged
@@ -41,16 +47,16 @@ const LABEL_LINE_BREAK_PATTERN = /[\r\n\u2028\u2029]/;
  * drop the `label` field entirely rather than persisting an empty string.
  */
 function sanitizeLabel(label: string): string | undefined {
-  if (!LABEL_LINE_BREAK_PATTERN.test(label)) return label;
-  const collapsed = label.replace(/[\r\n\u2028\u2029]+/g, ' ').trim();
+  const collapsed = inlineLinkLabel(label);
+  if (collapsed === label) return label;
   logger.warn(
     'KitLink.label contained an embedded line break; collapsed to a single-line ' +
       'value (labels are inline wikilink display text, never multi-line content — ' +
       'this also prevents a label from ever placing a structural sentinel line on ' +
       'its own physical line inside a generated section)',
-    { original: label, sanitized: collapsed },
+    { original: label, sanitized: collapsed ?? '' },
   );
-  return collapsed.length > 0 ? collapsed : undefined;
+  return collapsed;
 }
 
 /** Apply `sanitizeLabel` to a single `KitLink`, dropping `label` if it sanitizes away. */

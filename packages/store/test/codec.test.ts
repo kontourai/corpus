@@ -30,6 +30,10 @@ describe('Station serializer byte compatibility', () => {
       const original = readFileSync(join(fixtures, 'station', file), 'utf8');
       const parsed = parseMarkdown(original);
       expect(serializeMarkdown(parsed.meta, parsed.body)).toBe(original);
+      const windows = original.replace(/\r?\n/g, '\r\n');
+      const crlf = parseMarkdown(windows);
+      expect(crlf.meta.id).toEqual(expect.any(String));
+      expect(serializeMarkdown(crlf.meta, crlf.body)).toBe(windows);
     });
   }
 });
@@ -83,4 +87,15 @@ test('operation-specific string fields do not capture unknown fields on other lo
   expect(log[0].rationale).toBe(3);
   expect(log[1].rationale).toBe('true');
   expect((parseMarkdown(serializeMarkdown(meta, body)).meta.mutation_log as Record<string, unknown>[])[0].rationale).toBe(3);
+});
+
+test('mixed delimiters preserve the body and lossy scalar tokens', () => {
+  const body = 'one\r\ntwo\n---\r\nthree';
+  const { meta, body: read } = parseMarkdown('---\r\nid: mixed\nfuture: 1.10\r\n---\n\n' + body);
+  expect(meta).toMatchObject({ id: 'mixed', future: '1.10' });
+  expect(read).toBe(body);
+  expect(serializeMarkdown(meta, read)).toBe('---\r\nid: mixed\r\nfuture: 1.10\r\n---\r\n\r\n' + body);
+  expect(parseMarkdown('---\r\n---\r\nPlain')).toEqual({ meta: {}, body: 'Plain' });
+  expect(() => parseMarkdown('---\r\nid: no-end\r\n')).toThrow(/Unterminated/);
+  expect(() => parseMarkdown('---\r\nid: [invalid\r\n---\r\n')).toThrow();
 });

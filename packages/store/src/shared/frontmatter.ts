@@ -4,7 +4,7 @@ interface ParsedMarkdown { meta: Record<string, unknown>; body: string }
 type Path = (string | number)[];
 interface SourceNode { kind: 'scalar' | 'mapping' | 'sequence' | 'alias'; start: number; end: number; scalar?: ScalarEvent; pairs?: { key: SourceNode; value: SourceNode; name: string }[]; items?: SourceNode[] }
 interface SavedScalar { key: string; start: number; end: number; value: string }
-interface SourceState { yaml: string; scalars: SavedScalar[] }
+interface SourceState { yaml: string; scalars: SavedScalar[]; eol: string }
 // Enumerable symbols survive the record spreads in both adapters; YAML and JSON omit them.
 const SOURCE = Symbol('corpus.frontmatter.source');
 const ROOT_STRINGS = new Set(['id', 'type', 'title', 'category', 'status', 'created_at', 'updated_at', 'expires_at', '_body_sentinel']);
@@ -163,11 +163,20 @@ function convert(meta: Record<string, unknown>, core: unknown, root: SourceNode)
   walk(root, []);
 }
 export function parseMarkdown(text: string, options?: Pick<LoadOptions, 'maxDepth' | 'maxAliases' | 'maxTotalMergeKeys'>): ParsedMarkdown {
-  if (!text.startsWith('---\n')) return { meta: {}, body: text };
-  const end = text.indexOf('\n---\n', 4);
-  if (end === -1) return { meta: {}, body: text };
-  const raw = text.slice(4, end);
-  const body = text.slice(end + 5).replace(/^\n+/, '');
+  const opening = /^---(\r?\n)/.exec(text);
+  if (!opening) {
+    if (/^(?:\uFEFF)?---(?:\r?\n|$)/.test(text)) throw new Error('Unsupported frontmatter');
+    return { meta: {}, body: text };
+  }
+  // Start at the opening line break so an empty envelope is still recognized.
+  const closing = /\r?\n---\r?\n/g;
+  closing.lastIndex = 3;
+  const end = closing.exec(text);
+  if (!end) throw new Error('Unterminated frontmatter');
+  const raw = text.slice(opening[0].length, end.index);
+  // The serializer owns one blank line. Further line breaks belong to the body.
+  const body = text.slice(closing.lastIndex).replace(/^\r?\n/, '');
+  if (!raw.trim()) return { meta: {}, body };
   let source = raw;
   let offset = (position: number) => position;
   let value: unknown;
@@ -185,7 +194,7 @@ export function parseMarkdown(text: string, options?: Pick<LoadOptions, 'maxDept
   const core = load(source, { ...options, schema: CORE_SCHEMA });
   convert(record, core, tree);
   const saved = lossyScalars(tree, source, record, core).map((scalar) => ({ ...scalar, start: offset(scalar.start), end: offset(scalar.end) }));
-  Object.defineProperty(record, SOURCE, { enumerable: true, value: { yaml: raw, scalars: saved } satisfies SourceState });
+  Object.defineProperty(record, SOURCE, { enumerable: true, value: { yaml: raw, scalars: saved, eol: opening[1] } satisfies SourceState });
   return { meta: record, body };
 }
 export function serializeMarkdown(meta: Record<string, unknown>, body: string): string {
@@ -201,5 +210,10 @@ export function serializeMarkdown(meta: Record<string, unknown>, body: string): 
     }
     for (const replacement of replacements.sort((a, b) => b.start - a.start)) frontmatter = frontmatter.slice(0, replacement.start) + replacement.text + frontmatter.slice(replacement.end);
   }
-  return `---\n${frontmatter}\n---\n\n${body}`;
+  const eol = markdownLineEnding(meta);
+  return ['---', frontmatter.replace(/\n/g, eol), '---', '', body].join(eol);
+}
+
+export function markdownLineEnding(meta: object): string {
+  return (meta as Record<symbol, SourceState>)[SOURCE]?.eol ?? '\n';
 }

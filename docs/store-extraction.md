@@ -474,6 +474,28 @@ directory sync can set `requireDirectorySync: true` to reject Windows before
 scaffolding or explicit marker initialization. The probe does not qualify
 mixed-host locking, hardware durability or every Windows filesystem.
 
+## Windows Markdown records
+
+The codec previously treated a CRLF opening delimiter as ordinary body text.
+That hid record IDs from both adapters and could make a vault with no index
+appear empty. The [codec tests](../packages/store/test/codec.test.ts) exercise
+both line endings and mixed delimiters. The [adapter tests](../packages/store/test/round2.test.ts)
+rewrite disposable records with CRLF, then read, update and reopen them.
+The [vault tests](../packages/store/test/vault-index.test.ts) check that
+unindexed records cause a refusal and generated links stay outside the body.
+They also verify that metadata edits preserve leading blank lines, blank
+callout lines, edits to link rows and text below generated links.
+Rename and forward-link cases check the stored Markdown as well as reopened
+records. The rename case also purges the target and checks for old labels.
+Upgrade fixtures exercise unchanged referrers from an earlier rename and
+archived forward references after a reindex, with both LF and CRLF.
+Preview and purge refuse a still-ambiguous old label. They check the inline
+form of the record and graph labels, including after a reindex copies a
+multiline label into the graph. Equal and later source dates cannot establish that
+a link was generated before its target existed. A hand-edited target
+stays in the body even if the target has a previous title change.
+The Windows job runs these cases separately from the packed restart check.
+
 ## Lazy `records/` creation
 
 The default store no longer creates `records/` in its constructor, and a read-only
