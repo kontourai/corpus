@@ -487,6 +487,8 @@ They also verify that metadata edits preserve leading blank lines, blank
 callout lines, edits to link rows and text below generated links.
 Rename and forward-link cases check the stored Markdown as well as reopened
 records. The rename case also purges the target and checks for old labels.
+Upgrade fixtures exercise unchanged referrers from an earlier rename and
+archived forward references after a reindex, with both LF and CRLF.
 The Windows job runs these cases separately from the packed restart check.
 
 ## Lazy `records/` creation

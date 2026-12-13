@@ -44,7 +44,11 @@ generated link row or add paragraphs below it, Corpus keeps that text in
 the body and regenerates the links from metadata. A filename change scans
 indexed notes for generated links to that target, including archived notes.
 Corpus updates matching rows in the same transaction as the move. Creating
-a target also refreshes forward references recorded in the link index.
+a target also refreshes forward references found during the physical
+identity scan, including archived records omitted by a reindex. Older
+vaults can have stale filenames after a rename. Corpus recognizes such
+a generated row only when the target has a recorded title or category
+update and the labels and row format still match.
 Manually edited rows count as body text, so purging a target does not erase
 personal annotations in another note.
 

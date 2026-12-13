@@ -231,6 +231,62 @@ describe('vault index selection', () => {
     expect(readFileSync(file, 'utf8')).toBe(note.replace('[[future|', '[[actual-target|'));
   });
 
+  test.each(['\n', '\r\n'])('LF and CRLF archived forward references survive reindex without leaking purged labels (%j)', async (eol) => {
+    const base = mkdtempSync(join(tmpdir(), 'corpus-vault-archived-'));
+    temporary.push(base);
+    const root = join(base, 'vault');
+    const store = new KitObsidianStoreAdapter({
+      storeRoot: root, coordinationDirectory: join(base, 'coordination'),
+      coordinationIdentity: () => () => {}, lock: standaloneFileMutationLock, allowPurge: true,
+    });
+    const input = { type: 'concept' as const, category: 'research', provenance: { agent: 'tester' } };
+    const links = [{ kind: 'related' as const, target_id: 'future', label: 'private label' }];
+    const id = await store.create({ ...input, title: 'Source', body: 'First', links });
+    const replacement = await store.create({ ...input, title: 'Replacement', body: 'Revision' });
+    await store.supersede(replacement, [id], { agent: 'editor', rationale: 'revision' });
+    await store.reindex();
+    const index = JSON.parse(readFileSync(join(root, 'path-index.json'), 'utf8'));
+    expect(index.by_id[id].archived).toBe(true);
+    const file = join(root, index.by_id[id].path);
+    const original = readFileSync(file, 'utf8').replace(/\r?\n/g, eol);
+    expect(original).toContain('[[future|private label]]');
+    writeFileSync(file, original);
+    await store.create({ ...input, id: 'future', title: 'Actual target', body: 'Target' });
+    expect(readFileSync(file, 'utf8')).toContain('[[actual-target|private label]]');
+    await store.purge(['future'], { agent: 'tester', rationale: 'test erasure' });
+    expect(readFileSync(file, 'utf8')).not.toContain('private label');
+    expect((await open(KitObsidianStoreAdapter, root).get(id))?.body).toBe('First');
+  });
+
+  test.each(['\n', '\r\n'])('LF and CRLF pre-upgrade rename keeps annotations but drops generated labels on purge (%j)', async (eol) => {
+    const base = mkdtempSync(join(tmpdir(), 'corpus-vault-upgrade-'));
+    temporary.push(base);
+    const root = join(base, 'vault');
+    const store = new KitObsidianStoreAdapter({
+      storeRoot: root, coordinationDirectory: join(base, 'coordination'),
+      coordinationIdentity: () => () => {}, lock: standaloneFileMutationLock, allowPurge: true,
+    });
+    const input = { type: 'concept' as const, category: 'research', provenance: { agent: 'tester' } };
+    const target = await store.create({ ...input, title: 'Old title', body: 'Target' });
+    const links = [{ kind: 'related' as const, target_id: target, label: 'private label' }];
+    const id = await store.create({ ...input, title: 'Source', body: 'First', links });
+    const other = await store.create({ ...input, title: 'Second', body: 'Second', links });
+    const index = JSON.parse(readFileSync(join(root, 'path-index.json'), 'utf8'));
+    const file = join(root, index.by_id[id].path);
+    const edited = join(root, index.by_id[other].path);
+    const old = readFileSync(file, 'utf8').replace(/\r?\n/g, eol);
+    const annotation = readFileSync(edited, 'utf8').replace('|private label]]', '|my note]]').replace(/\r?\n/g, eol);
+    await store.update(target, { title: 'New title' }, { agent: 'editor' });
+    // A pre-upgrade rename moved the target but left both referrers byte-identical.
+    writeFileSync(file, old);
+    writeFileSync(edited, annotation);
+    expect((await open(KitObsidianStoreAdapter, root).get(id))?.body).toBe('First');
+    await store.update(id, { tags: ['again'] }, { agent: 'editor' });
+    await store.purge([target], { agent: 'tester', rationale: 'test erasure' });
+    expect(readFileSync(file, 'utf8')).not.toMatch(/old-title|private label/);
+    expect((await open(KitObsidianStoreAdapter, root).get(other))?.body).toContain('[[old-title|my note]]');
+  });
+
   test('CRLF user annotation survives an unrelated multiline frontmatter label', async () => {
     const base = mkdtempSync(join(tmpdir(), 'corpus-vault-label-'));
     temporary.push(base);

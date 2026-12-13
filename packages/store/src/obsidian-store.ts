@@ -267,7 +267,7 @@ function sectionLinks(type: KitRecordType, links: KitLink[] | undefined): Record
 function transformGeneratedSections(
   trailing: string,
   groups: Record<string, KitLink[]>,
-  render: (links: KitLink[]) => string,
+  generated: (links: KitLink[], row: string) => boolean,
   replace: (links: KitLink[], prefix: string) => string,
   warnFor?: string,
 ): string {
@@ -285,7 +285,7 @@ function transformGeneratedSections(
           { id: warnFor, heading },
         );
       }
-      if (!links.length || !row || row !== render(links)) return whole;
+      if (!links.length || !row || !generated(links, row)) return whole;
       consumed.add(heading);
       return replace(links, before + heading + gap);
     },
@@ -914,7 +914,7 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
       bodySection = renderedText.slice(0, sentinelIdx);
       const trailing = renderedText.slice(sentinelIdx + sentinel.length);
       extra = transformGeneratedSections(
-        trailing, groups, (links) => this.renderWikiLinks(links, pathIndex), () => '', id,
+        trailing, groups, (links, row) => this.generatedRow(links, row, pathIndex), () => '', id,
       ).replace(/^(?:\r?\n)+/, '').trimEnd();
       if (extra) {
         // External-edit case: content was hand-added after the real sentinel line that
@@ -959,6 +959,39 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
     return basename(this.resolveStorePath(entry.path), '.md');
   }
 
+  private generatedRow(links: KitLink[], row: string, index: PathIndex): boolean {
+    if (row === this.renderWikiLinks(links, index)) return true;
+    // Before incoming rows were refreshed, a rename left the previous slug
+    // on disk. Require an actual rename in the target's history and an exact
+    // match for every label and delimiter. Never follow links recursively.
+    let offset = 0;
+    for (const link of links) {
+      if (offset && !row.startsWith(', ', offset)) return false;
+      if (offset) offset += 2;
+      const current = this.renderWikiLinks([link], index);
+      if (current && row.startsWith(current, offset)) {
+        offset += current.length;
+        continue;
+      }
+      const slug = /^\[\[([a-z0-9]+(?:-[a-z0-9]+)*)(?=\||\]\])/.exec(row.slice(offset));
+      if (!slug) return false;
+      const suffix = link.label ? '|' + link.label + ']]' : ']]';
+      offset += slug[0].length;
+      if (!row.startsWith(suffix, offset)) return false;
+      offset += suffix.length;
+      const path = this.getAbsPath(link.target_id, index);
+      if (!path) return false;
+      const text = this.files.readText(path, VAULT_NOTE_MAX_BYTES);
+      if (!text) return false;
+      const { meta } = parseMarkdown(text);
+      if (meta.id !== link.target_id || !Array.isArray(meta.mutation_log) ||
+          !meta.mutation_log.some((event) => event?.op === 'update' &&
+            Array.isArray(event.evidence?.fields) &&
+            (event.evidence.fields.includes('title') || event.evidence.fields.includes('category')))) return false;
+    }
+    return offset === row.length;
+  }
+
   // A filename change invalidates the generated rows in other notes. Compare
   // against the old index and stage just the matched rows in the same transaction.
   // The derived reverse graph can omit archived notes after a reindex.
@@ -982,7 +1015,7 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
       const tail = text.slice(offset);
       const changed = transformGeneratedSections(
         tail, this.noteSections(meta, source),
-        (links) => this.renderWikiLinks(links, index),
+        (links, row) => this.generatedRow(links, row, index),
         (links, prefix) => prefix + this.renderWikiLinks(links, next),
       );
       if (changed === tail) continue;
@@ -1198,7 +1231,7 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
     if (this.readRecord(id, pathIndex)) {
       throw new MissingEvidenceError('create: record id already exists');
     }
-    this.assertCreateIdentityAvailable(id, pathIndex);
+    const hasIncomingLinks = this.assertCreateIdentityAvailable(id, pathIndex);
     const now = new Date(this.services.clock()).toISOString();
 
     const aliases = normalizeAliases(input.aliases);
@@ -1222,7 +1255,7 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
     const graph = this.loadGraph();
     this.writeRecord(record, pathIndex, {
       enforceNoteBound: 'create',
-      hasIncomingLinks: Boolean(graph.reverse[id]?.length),
+      hasIncomingLinks,
     });
     this.savePathIndex(pathIndex);
 
@@ -1319,11 +1352,12 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
     this.assertNoteFits(this.renderNote(record, pathIndex), 'proposeCreate');
   }
 
-  /** The path index accelerates lookup; only physical records can prove absence. */
+  /** Prove absence and detect forward references, including those in archived notes. */
   private assertCreateIdentityAvailable(
     id: string,
     pathIndex: PathIndex,
-  ): void {
+  ): boolean {
+    let hasIncomingLinks = false;
     const directories = [this.root];
     const indexedPaths = new Set(Object.keys(pathIndex.by_path));
     let unindexedRecord = false;
@@ -1380,6 +1414,7 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
             throw new KnowledgeStoreCorruptionError(
               'Obsidian record identity differs from its path index',
             );
+          if (record.links?.some((link) => link.target_id === id)) hasIncomingLinks = true;
           indexedPaths.delete(rel);
         } else if (meta.provenance !== undefined && meta.type !== undefined) {
           unindexedRecord = true;
@@ -1394,6 +1429,7 @@ export class KitObsidianStoreAdapter implements KnowledgeStoreAdapter, Knowledge
       throw new KnowledgeStoreCorruptionError(
         'Obsidian path index omits an owned record',
       );
+    return hasIncomingLinks;
   }
 
   // ── update (§6.2) ──────────────────────────────────────────────────────
