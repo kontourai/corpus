@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add opt-in offline reading, a versioned page and diagram index, and verified local Mermaid rendering. The hosted defaults and bundle schema stay unchanged.
+
 ## 0.8.1
 
 Additive: a new package subpath. The root entry, the CLI, and the MCP server are unchanged.

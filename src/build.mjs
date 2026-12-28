@@ -11,7 +11,8 @@ import { execFileSync } from 'node:child_process';
 import { outputPathFor } from './manifest.mjs';
 import { analyzeMarkdown, annotateSourceLines, decodeEntities, removeHtmlAttributes, documentTitle, extractHtmlAnchors, extractHtmlReferences, firstParagraph, resolveLink, rewriteHtmlReferences } from './markdown.mjs';
 import { encodePath, relativeUrl, statInRepo, toFsPath } from './paths.mjs';
-import { SITE_CSS, SITE_SCRIPT, SITE_SCRIPT_FILE, escapeHtml, sitePage } from './site-template.mjs';
+import { offlineRuntime, outline } from './offline.mjs';
+import { OFFLINE_META, SITE_CSS, SITE_SCRIPT, SITE_SCRIPT_FILE, escapeHtml, sitePage } from './site-template.mjs';
 
 const IMAGE_FILE = /\.(?:png|jpe?g|gif|svg|webp|avif|ico|bmp)$/i;
 const SAFE_EXTERNAL = /^(?:https?:|mailto:|\/\/)/i;
@@ -329,7 +330,7 @@ export function redirectStub({ href, canonical }) {
 }
 
 /** Write one stub per redirects key; returns the count. Refuses to overwrite a copied asset. */
-function writeRedirects({ manifest, out, siteUrl, assets }) {
+function writeRedirects({ manifest, out, siteUrl, assets, offline }) {
   const lowerAssets = new Map([...assets].map((asset) => [foldPath(asset), asset]));
   for (const { from, source, anchor, url } of manifest.redirects) {
     const clash = lowerAssets.get(foldPath(from)) ?? [...lowerAssets].find(([folded]) => folded.startsWith(`${foldPath(from)}/`))?.[1];
@@ -343,7 +344,10 @@ function writeRedirects({ manifest, out, siteUrl, assets }) {
     }
     const target = toFsPath(out, from);
     mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, redirectStub({ href, canonical }));
+    // In a portable copy even an old link should wait for a reader's click.
+    writeFileSync(target, offline
+      ? `<!doctype html><meta charset="utf-8">${OFFLINE_META}<title>Page moved</title><a href="${escapeHtml(href)}">${escapeHtml(href)}</a>`
+      : redirectStub({ href, canonical }));
   }
   return manifest.redirects.length;
 }
@@ -441,7 +445,10 @@ export function checkGeneratedSite(out) {
  * `docs-kit build`: gates 1-4, render the site, write docs-bundle.json, then
  * verify the generated links. Returns { exitCode, report }.
  */
-export function runBuild({ root, out, baseUrl }) {
+export function runBuild({ root, out, baseUrl, offline = false, offlineMermaid }) {
+  if (offlineMermaid !== undefined && !offline) throw new UsageError('--offline-mermaid requires --offline');
+  const runtime = offlineRuntime(offlineMermaid);
+  const pages = [];
   const result = runChecks({ root, freshness: false });
   if (result.exitCode !== EXIT_OK) {
     const report = `${formatCheckReport(result, root)}\ndocs-kit build: refusing to build until check passes`;
@@ -475,6 +482,7 @@ export function runBuild({ root, out, baseUrl }) {
     const toRoot = '../'.repeat(depth);
     const isLanding = source === manifest.landing;
     const { html: body, mermaid } = renderMarkdown(markdown, source, rewrite, assets, lineOffset);
+    if (offline) pages.push({ path: encodePath(output), source, title: titles.get(source), ...outline(body) });
     const sourceUrl = `https://github.com/${manifest.repo}/blob/${sha}/${encodePath(`${prefix}${source}`)}`;
     const content = [
       `<article class="doc">\n${body}\n</article>`,
@@ -493,7 +501,8 @@ export function runBuild({ root, out, baseUrl }) {
       content,
       toRoot,
       sha,
-      mermaid,
+      offline,
+      mermaid: mermaid && (!offline || Boolean(runtime)),
       sourcePath: `${prefix}${source}`,
     });
     const target = toFsPath(out, output);
@@ -501,12 +510,21 @@ export function runBuild({ root, out, baseUrl }) {
     writeFileSync(target, html);
   }
 
+  if (offline) {
+    const reserved = new Set(['offline-index.json', 'offline-mermaid.js']);
+    for (const file of [...assets, ...manifest.redirects.map(r => r.from), ...pages.map(p => p.path)]) {
+      if (reserved.has(foldPath(file.split('/')[0]))) throw new GateFailure(`Offline output collision: ${file}`);
+    }
+    const index = { schemaVersion: 1, product: manifest.product, sha, pages };
+    writeFileSync(path.join(out, 'offline-index.json'), JSON.stringify(index, null, 2) + '\n');
+    if (runtime && pages.some(page => page.diagrams.length)) writeFileSync(path.join(out, 'offline-mermaid.js'), runtime);
+  }
   for (const asset of [...assets].sort()) {
     const target = toFsPath(out, asset);
     mkdirSync(path.dirname(target), { recursive: true });
     copyFileSync(toFsPath(root, asset), target);
   }
-  const redirects = writeRedirects({ manifest, out, siteUrl, assets });
+  const redirects = writeRedirects({ manifest, out, siteUrl, assets, offline });
   writeFileSync(path.join(out, 'docs-kit.css'), SITE_CSS);
   writeFileSync(path.join(out, SITE_SCRIPT_FILE), SITE_SCRIPT);
   writeFileSync(path.join(out, '.nojekyll'), '');
