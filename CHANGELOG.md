@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add optional step-by-step playback to hosted and offline guides.
+
 - Add opt-in offline reading, a versioned page and diagram index, and verified local Mermaid rendering. The hosted defaults and bundle schema stay unchanged.
 
 ## 0.8.1

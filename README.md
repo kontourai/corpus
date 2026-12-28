@@ -318,6 +318,8 @@ corpus decisions index [--root dir]
 
 ### build
 
+Use [animated walkthroughs](docs/site-output.md#animated-walkthroughs) to explain a short sequence with optional playback, manual controls and a printable list.
+
 For a portable copy, use `corpus build --offline`. Add `--offline-mermaid <file>` to render diagrams with a verified local script. [Offline reading](docs/site-output.md#offline-reading) explains the page and diagram index, privacy limits and differences from the hosted defaults below.
 
 ```sh

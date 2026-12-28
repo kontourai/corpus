@@ -522,3 +522,54 @@ test('local reading blocks external media and does not register agent tools', as
     await page.close();
   }
 });
+
+test('walkthroughs retain static text, support manual playback and stop on motion changes', async () => {
+  const repo = path.join(work, 'sample');
+  const file = path.join(repo, 'README.md');
+  const steps = '<ol aria-label="Process" class="corpus-steps"><li><strong>Input</strong>One</li>' +
+    '<li><strong>Read</strong>Two</li><li id="finish"><strong>Finish</strong>Three</li></ol>';
+  writeFileSync(file, readFileSync(file, 'utf8') + '\n\n' + steps + '\n\n<ol class="corpus-steps"><li>Static</li></ol>\n');
+  const out = path.join(work, 'walkthrough');
+  const result = await runCli(['build', '--offline', '--root', repo, '--out', out]);
+  assert.equal(result.status, 0, result.output);
+  const url = pathToFileURL(path.join(out, 'index.html')).href;
+  const page = await browser.newPage({ viewport: { width: 340, height: 800 }, offline: true });
+  const select = name => page.getByRole('button', { name, exact: true });
+  const active = () => page.locator('.cs-player li:visible strong').allTextContents();
+  try {
+    await page.clock.install();
+    await page.goto(url);
+    await page.clock.fastForward(10000);
+    assert.deepEqual(await active(), ['Input']);
+    assert.equal(await page.locator('.cs-player').count(), 1);
+    await select('Play').click();
+    await page.clock.fastForward(4600);
+    assert.deepEqual(await active(), ['Read']);
+    await select('Pause').click();
+    await page.clock.fastForward(5000);
+    assert.deepEqual(await active(), ['Read']);
+    await select('Next').click();
+    assert.deepEqual(await active(), ['Finish']);
+    await select('Replay').click();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await select('Pause').waitFor({ state: 'hidden' });
+    await page.clock.fastForward(10000);
+    assert.deepEqual(await active(), ['Input']);
+    assert.equal(await page.locator('.cs-progress').evaluate(el => getComputedStyle(el).transitionDuration), '0s');
+    await select('Next').press('Enter');
+    assert.deepEqual(await active(), ['Read']);
+    await select('Show all').click();
+    assert.equal((await active()).length, 3);
+    await select('One step').click();
+    await page.goto(url + '#finish');
+    await page.waitForSelector('li#finish:visible');
+    assert.deepEqual(await active(), ['Finish']);
+    await page.emulateMedia({ media: 'print' });
+    assert.equal((await active()).length, 3);
+    const plain = await browser.newPage({ javaScriptEnabled: false });
+    try {
+      await plain.goto(url);
+      assert.equal(await plain.locator('ol.corpus-steps strong:visible').count(), 3);
+    } finally { await plain.close(); }
+  } finally { await page.close(); }
+});
