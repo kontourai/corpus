@@ -2,7 +2,7 @@
 // exports exist for tests and for tools that embed docs-kit.
 export { runChecks, runDecisionChecks, formatCheckReport } from './check.mjs';
 export { parseDecisionRecord, validateDecisionRecord, validateDecisions, renderDecisionIndex, DECISION_STATUSES, EVIDENCE_KINDS } from './decisions.mjs';
-export { MERMAID_SRC, MERMAID_VERSION, MERMAID_INTEGRITY } from './site-template.mjs';
+export { STEP_CSS, STEP_SCRIPT, MERMAID_SRC, MERMAID_VERSION, MERMAID_INTEGRITY } from './site-template.mjs';
 export { runBuild, checkGeneratedSite } from './build.mjs';
 export { assembleBundle, bundleDigest, bundleFromCheckout } from './bundle.mjs';
 export { validateManifest, validateProducts, loadManifest } from './manifest.mjs';

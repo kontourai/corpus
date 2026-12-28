@@ -30,7 +30,7 @@
         "src/offline.mjs",
         "src/site-template.mjs",
         "src/markdown.mjs",
-        "src/site-client.js"
+        "src/site-client.js", "src/steps.js", "src/steps.css"
       ]
     },
     {

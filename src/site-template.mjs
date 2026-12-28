@@ -11,6 +11,9 @@ export const HUB_URL = 'https://kontourai.github.io/';
 export const SITE_SCRIPT_FILE = 'docs-kit.js';
 export const SITE_SCRIPT = readFileSync(new URL('./site-client.js', import.meta.url), 'utf8');
 
+export const STEP_SCRIPT = readFileSync(new URL('./steps.js', import.meta.url), 'utf8');
+export const STEP_CSS = readFileSync(new URL('./steps.css', import.meta.url), 'utf8');
+
 export function escapeHtml(value) {
   return String(value)
     .replaceAll('&', '&amp;')
@@ -156,6 +159,7 @@ function mainAttributes(manifest, sha, sourcePath) {
 
 /** One page of a product site. `toRoot` is the relative prefix back to the site root. */
 export function sitePage({ manifest, title, description, navHtml, content, toRoot, sha, sourcePath, mermaid = false, offline = false }) {
+  const steps = /<ol\b[^>]* class="corpus-steps"/.test(content);
   const repoUrl = `https://github.com/${manifest.repo}`;
   return `<!doctype html>
 <html lang="en">
@@ -164,7 +168,7 @@ export function sitePage({ manifest, title, description, navHtml, content, toRoo
 ${offline ? OFFLINE_META : ''}<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
 ${description ? `<meta name="description" content="${escapeHtml(description)}">\n` : ''}<meta name="generator" content="@kontourai/corpus">
-<link rel="stylesheet" href="${toRoot}docs-kit.css">
+<link rel="stylesheet" href="${toRoot}docs-kit.css">${steps ? `\n<style>${STEP_CSS}</style>` : ''}
 ${offline ? '' : `<script src="${toRoot}${SITE_SCRIPT_FILE}" defer></script>\n`}</head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -188,7 +192,7 @@ ${content}
   <a href="${escapeHtml(repoUrl)}">${escapeHtml(manifest.repo)}</a> with Corpus.
   Part of the <a href="${HUB_URL}">Kontour documentation hub</a>.
 </footer>
-${mermaid ? mermaidScripts(offline && toRoot + 'offline-mermaid.js') : ''}</body>
+${steps ? `<script>(function(){${STEP_SCRIPT}\nmountCorpusSteps(document);})();</script>\n` : ''}${mermaid ? mermaidScripts(offline && toRoot + 'offline-mermaid.js') : ''}</body>
 </html>
 `;
 }

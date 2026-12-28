@@ -20,6 +20,30 @@ The landing page's `<title>` is `<title> — <tagline>`, or `<title> documentati
 
 Long inline identifiers and URLs wrap within the document column, including on narrow screens. Code blocks preserve their lines and scroll horizontally within the column. Wide tables also scroll within their own container, so their content remains reachable without widening the page.
 
+## Animated walkthroughs
+
+Use a short sequence for a process with a known order. Keep branches and relationships in a diagram. A reader can play, pause, select a stage or see every step at once.
+
+<ol class="corpus-steps" aria-label="Build a local guide">
+<li><strong>Check</strong>Validate the manifest, links and topics in the checkout.</li>
+<li><strong>Render</strong>Turn the published documents into sanitized pages and navigation.</li>
+<li><strong>Index</strong>In offline mode, record page paths, headings and diagrams.</li>
+<li><strong>Verify</strong>Check internal destinations and anchors in the generated site.</li>
+</ol>
+
+Write an HTML ordered list with two to six items. Start each item with a short label inside a direct `strong` element. Keep the markup together without blank lines.
+
+```html
+<ol class="corpus-steps" aria-label="Check a change">
+<li><strong>Compare</strong>Find the fields that changed.</li>
+<li><strong>Review</strong>Check the evidence for each change.</li>
+</ol>
+```
+
+Motion starts only on request. Reduced motion leaves manual navigation available. Printing and readers without scripts show the complete list. Inline links remain ordinary links. Hosted and offline pages use the same local player. Only the template supplies executable code.
+
+A local host can embed `STEP_CSS` and `STEP_SCRIPT` from the root package in its trusted template. Call `mountCorpusSteps(container)` after rendering the list and call its returned cleanup function before replacing that view. Treat document text as data. Playing a sequence does not execute or verify the described operations.
+
 ## Offline reading
 
 Open the generated `index.html` directly from disk. Keep private copies in a restricted folder. A site includes original Markdown in its bundle, even for documents excluded from the navigation.
