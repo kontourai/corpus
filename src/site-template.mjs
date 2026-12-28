@@ -124,6 +124,10 @@ export const MERMAID_VERSION = '12.1.0';
 export const MERMAID_SRC = `https://cdn.jsdelivr.net/npm/mermaid@${MERMAID_VERSION}/dist/mermaid.min.js`;
 export const MERMAID_INTEGRITY = 'sha384-EbBpjO7rlR6eqZEcG7GaPpyk9H9WrMyPWX4d3KvPYltgt8Z8l0z6R56B1qP40pR4';
 
+export const OFFLINE_META = `<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: data:; script-src file: 'unsafe-inline'; style-src file: 'unsafe-inline'; font-src file: data:; media-src file:; base-uri 'none'; form-action 'none'">
+`;
+
 /**
  * The template's own scripts, outside the sanitized document content.
  * securityLevel 'strict' disables click handlers. Strict mode still renders
@@ -131,7 +135,7 @@ export const MERMAID_INTEGRITY = 'sha384-EbBpjO7rlR6eqZEcG7GaPpyk9H9WrMyPWX4d3Kv
  * this site's sanitizer and link checks, so htmlLabels is off and labels are
  * SVG text. The theme is chosen once from prefers-color-scheme at load.
  */
-const MERMAID_SCRIPTS = `<script src="${MERMAID_SRC}" integrity="${MERMAID_INTEGRITY}" crossorigin="anonymous"></script>
+const mermaidScripts = (local) => `<script src="${local || MERMAID_SRC}"${local ? '' : ` integrity="${MERMAID_INTEGRITY}" crossorigin="anonymous"`}></script>
 <script>mermaid.initialize({ startOnLoad: true, securityLevel: 'strict', htmlLabels: false, flowchart: { htmlLabels: false }, theme: window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default' });</script>
 `;
 
@@ -151,18 +155,17 @@ function mainAttributes(manifest, sha, sourcePath) {
 }
 
 /** One page of a product site. `toRoot` is the relative prefix back to the site root. */
-export function sitePage({ manifest, title, description, navHtml, content, toRoot, sha, sourcePath, mermaid = false }) {
+export function sitePage({ manifest, title, description, navHtml, content, toRoot, sha, sourcePath, mermaid = false, offline = false }) {
   const repoUrl = `https://github.com/${manifest.repo}`;
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+${offline ? OFFLINE_META : ''}<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
 ${description ? `<meta name="description" content="${escapeHtml(description)}">\n` : ''}<meta name="generator" content="@kontourai/corpus">
 <link rel="stylesheet" href="${toRoot}docs-kit.css">
-<script src="${toRoot}${SITE_SCRIPT_FILE}" defer></script>
-</head>
+${offline ? '' : `<script src="${toRoot}${SITE_SCRIPT_FILE}" defer></script>\n`}</head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="site-header">
@@ -185,7 +188,7 @@ ${content}
   <a href="${escapeHtml(repoUrl)}">${escapeHtml(manifest.repo)}</a> with Corpus.
   Part of the <a href="${HUB_URL}">Kontour documentation hub</a>.
 </footer>
-${mermaid ? MERMAID_SCRIPTS : ''}</body>
+${mermaid ? mermaidScripts(offline && toRoot + 'offline-mermaid.js') : ''}</body>
 </html>
 `;
 }

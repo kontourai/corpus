@@ -20,6 +20,32 @@ The landing page's `<title>` is `<title> — <tagline>`, or `<title> documentati
 
 Long inline identifiers and URLs wrap within the document column, including on narrow screens. Code blocks preserve their lines and scroll horizontally within the column. Wide tables also scroll within their own container, so their content remains reachable without widening the page.
 
+## Offline reading
+
+Open the generated `index.html` directly from disk. Keep private copies in a restricted folder. A site includes original Markdown in its bundle, even for documents excluded from the navigation.
+
+```mermaid
+flowchart LR
+  A[Reviewed checkout] --> B[Corpus checks]
+  B --> C[Local pages]
+  B --> D[Offline index]
+  E[Verified runtime] --> C
+  D --> F[Search and gallery]
+  C --> F
+```
+
+```sh
+corpus build --offline --out reading
+# To render diagrams, provide the unmodified Mermaid 12.1.0 dist file
+corpus build --offline --offline-mermaid ./mermaid.min.js --out reading
+```
+
+- Pages block remote media with a file-only content policy, omit the selection and WebMCP client, and suppress referrers. Redirects become links. Following an external link can still leave the machine. Open trusted checkouts only.
+- Without a runtime, readers see the diagram source. Corpus never downloads scripts. It checks supplied bytes against the same SHA-384 pin as the hosted template before replacing output. An unreadable or mismatched file, or using the runtime flag alone, exits with code 2. A collision with either reserved output name exits with code 1.
+- Hosts can call `runBuild({ root, out, offline: true, offlineMermaid: file })`. The root export includes `MERMAID_SRC`, `MERMAID_VERSION` and `MERMAID_INTEGRITY` for provisioning. Only sites with diagrams need the verified copy at `offline-mermaid.js`.
+- `offline-index.json` version 1 carries `schemaVersion`, `product`, `sha` and `pages` in publication order. Each page gives its URL-encoded relative `path`, source path, title, headings and diagrams. Each heading includes its visible title, level and exact anchor. Each diagram has a one-based ordinal within the article and the preceding indexed heading, or null. Encode the anchor as a fragment and display titles as plain text. Bundle-only pages, navigation and redirect stubs stay out of the index.
+- The ordinary bundle retains its configured site URL and schema. An offline build makes no changes to the published site.
+
 ## Link rewriting
 
 | Link in Markdown | On the site |

@@ -27,6 +27,7 @@
       "section": "Reference",
       "covers": [
         "src/build.mjs",
+        "src/offline.mjs",
         "src/site-template.mjs",
         "src/markdown.mjs",
         "src/site-client.js"

@@ -23,6 +23,8 @@ Commands:
           and verify every internal link of the generated site
             --root <dir>        repository root (default: .)
             --out <dir>         output directory, replaced on each build (default: dist-pages)
+            --offline           local pages with an outline and no automatic network loads
+            --offline-mermaid <file>  use a verified local runtime with --offline
             --base-url <url>    published site URL (default: https://kontourai.github.io/<product>/)
   locate  Locate a quote in source-bound docs
             --root <dir>        repository root (default: .)
@@ -64,7 +66,7 @@ Manifest reference: https://github.com/kontourai/corpus#manifest-reference`;
 
 const COMMAND_OPTIONS = {
   check: { root: { type: 'string' }, base: { type: 'string' }, advisory: { type: 'boolean' }, only: { type: 'string' }, json: { type: 'boolean' } },
-  build: { root: { type: 'string' }, out: { type: 'string' }, 'base-url': { type: 'string' } },
+  build: { offline: { type: 'boolean' }, 'offline-mermaid': { type: 'string' }, root: { type: 'string' }, out: { type: 'string' }, 'base-url': { type: 'string' } },
   locate: { root: { type: 'string' }, quote: { type: 'string' }, source: { type: 'string' } },
   mcp: { repo: { type: 'string' }, workspace: { type: 'string' }, hub: { type: 'string' }, bundle: { type: 'string', multiple: true } },
   hub: { products: { type: 'string' }, out: { type: 'string' } },
@@ -170,7 +172,7 @@ export async function main(argv, { stdout = process.stdout, stderr = process.std
       }
       case 'build': {
         const { runBuild } = await import('./build.mjs');
-        const result = runBuild({ root, out: path.resolve(values.out ?? 'dist-pages'), baseUrl: values['base-url'] });
+        const result = runBuild({ root, out: path.resolve(values.out ?? 'dist-pages'), baseUrl: values['base-url'], offline: values.offline, offlineMermaid: values['offline-mermaid'] });
         (result.exitCode === EXIT_OK ? say : warn)(result.report);
         return result.exitCode;
       }

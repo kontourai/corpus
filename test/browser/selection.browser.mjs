@@ -7,6 +7,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFi
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { FIXTURES, commitAll, git, runCli } from '../helpers.mjs';
@@ -497,4 +498,27 @@ test('dark theme screenshot of the toolbar', async (t) => {
   const light = await openPage(t, { colorScheme: 'light' });
   await select(light, 'p[data-src-line="8-9"]', 'runs a workflow end to end');
   assert.equal(await light.locator('.dk-toolbar').evaluate((element) => getComputedStyle(element).backgroundColor), 'rgb(255, 255, 255)');
+});
+
+test('local reading blocks external media and does not register agent tools', async () => {
+  const repo = path.join(work, 'sample');
+  const out = path.join(work, 'portable');
+  const file = path.join(repo, 'README.md');
+  writeFileSync(file, readFileSync(file, 'utf8') + '\n![Remote](https://example.invalid/pixel.png)\n');
+  const result = await runCli(['build', '--root', repo, '--out', out, '--offline']);
+  assert.equal(result.status, 0, result.output);
+  const page = await browser.newPage();
+  const requests = [];
+  try {
+    await page.route(/^https?:/, route => {
+      requests.push(route.request().url());
+      return route.abort();
+    });
+    await page.goto(pathToFileURL(path.join(out, 'index.html')).href);
+    assert.equal(await page.locator('img[alt=Remote]').count(), 1);
+    assert.equal(await page.locator('script').count(), 0);
+    assert.deepEqual(requests, []);
+  } finally {
+    await page.close();
+  }
 });
